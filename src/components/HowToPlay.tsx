@@ -32,7 +32,7 @@ export function HowToPlay({ onBack, language }: HowToPlayProps) {
                 <h2 className="text-lg font-bold text-white mb-2">駒の動かし方</h2>
                 <ol className="list-decimal list-inside space-y-2">
                   <li>移動させたい駒をタップして選択</li>
-                  <li>複数の駒を選択することも可能（直線上に並んでいる必要あり）</li>
+                  <li>同じ直線上で隣り合う自分の駒は、まとめて動きます</li>
                   <li>ハイライトされたマスが移動可能な場所</li>
                   <li>移動先をタップして駒を動かす</li>
                 </ol>
@@ -86,7 +86,7 @@ export function HowToPlay({ onBack, language }: HowToPlayProps) {
                 <h2 className="text-lg font-bold text-white mb-2">How to Move</h2>
                 <ol className="list-decimal list-inside space-y-2">
                   <li>Tap a piece to select it</li>
-                  <li>You can select multiple pieces (must be in a straight line)</li>
+                  <li>Your adjacent pieces in the same line move together</li>
                   <li>Highlighted cells show valid move destinations</li>
                   <li>Tap a destination to move your pieces</li>
                 </ol>

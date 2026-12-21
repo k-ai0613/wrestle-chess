@@ -1,0 +1,13 @@
+services:
+  # オンライン対戦サーバー。画面（Vercel）とは別に動かす
+  - type: web
+    name: wrestle-chess-server
+    runtime: node
+    buildCommand: npm ci --prefix server
+    startCommand: npm start --prefix server
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: ALLOWED_ORIGINS
+        value: https://wrestle-chess.vercel.app,https://localhost,capacitor://localhost

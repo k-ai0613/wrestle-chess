@@ -42,8 +42,8 @@ export function About({ onBack, language }: AboutProps) {
                     相手の駒を押して盤外に落とすことで勝利
                   </li>
                   <li>
-                    <span className="font-bold text-white">複数選択</span> -
-                    複数の駒を同時に選択して連携プレイが可能
+                    <span className="font-bold text-white">まとめて移動</span> -
+                    直線上に並んだ自分の駒を一緒に動かせる
                   </li>
                   <li>
                     <span className="font-bold text-white">2つのゲームモード</span> -
@@ -105,8 +105,8 @@ export function About({ onBack, language }: AboutProps) {
                     Win by pushing opponent's pieces off the board
                   </li>
                   <li>
-                    <span className="font-bold text-white">Multi-select</span> -
-                    Select multiple pieces for coordinated moves
+                    <span className="font-bold text-white">Move together</span> -
+                    Your pieces in a straight line move as one
                   </li>
                   <li>
                     <span className="font-bold text-white">Two Game Modes</span> -

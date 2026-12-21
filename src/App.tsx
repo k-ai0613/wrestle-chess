@@ -1,4 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import { HexBoard } from './components/HexBoard';
 import { OnlineLobby } from './components/OnlineLobby';
 import { PrivacyPolicy } from './components/PrivacyPolicy';
@@ -7,16 +9,17 @@ import { About } from './components/About';
 import { HowToPlay } from './components/HowToPlay';
 import { useGameStore } from './store/gameStore';
 import { useOnlineStore } from './store/onlineStore';
-import type { HexCoord, GameState, Difficulty } from './types';
+import type { HexCoord, Difficulty } from './types';
 import { coordEquals } from './utils/hexUtils';
-import { sendMove, resetGame as resetOnlineGame } from './services/socket';
+import { isOnlineAvailable, sendMove, resetGame as resetOnlineGame } from './services/socket';
+import { useOnlineGame } from './hooks/useOnlineGame';
 import { getTranslations, detectLanguage, type Language } from './utils/i18n';
 
 type AppPlayMode = 'menu' | 'local' | 'cpu' | 'cpu-select' | 'online-lobby' | 'online-game' | 'privacy' | 'contact' | 'about' | 'howtoplay';
 
 function App() {
   const [appPlayMode, setAppPlayMode] = useState<AppPlayMode>('menu');
-  const [onlineGameState, setOnlineGameState] = useState<GameState | null>(null);
+  const [onlineNotice, setOnlineNotice] = useState<string | null>(null);
   const [language, setLanguage] = useState<Language>(detectLanguage());
   const t = getTranslations(language);
 
@@ -28,33 +31,37 @@ function App() {
     difficulty,
     winner,
     selectPiece,
-    deselectPiece,
     clearSelection,
     getPieceAt,
     getValidMoves,
     movePieces,
     resetGame,
     setGameMode,
+    setPlayMode,
     startCpuGame,
     makeCpuMove,
   } = useGameStore();
 
-  const { roomId, playerColor, reset: resetOnlineStore } = useOnlineStore();
+  const { roomId, playerColor, connected, opponentConnected } = useOnlineStore();
 
-  // オンラインゲームの状態を使用
   const isOnline = appPlayMode === 'online-game';
   const isCpu = appPlayMode === 'cpu';
-  const displayPieces = isOnline && onlineGameState ? onlineGameState.pieces : pieces;
-  const displayCurrentTurn = isOnline && onlineGameState ? onlineGameState.currentTurn : currentTurn;
-  const displayGameMode = isOnline && onlineGameState ? onlineGameState.gameMode : gameMode;
-  const displayWinner = isOnline && onlineGameState ? onlineGameState.winner : winner;
+  const isMyTurn = !isOnline || playerColor === currentTurn;
+
+  const handleOnlineGameStart = useCallback(() => setAppPlayMode('online-game'), []);
+  const handleOnlineRoomLost = useCallback(() => {
+    useOnlineStore.getState().reset();
+    setOnlineNotice(t.roomLost);
+    setAppPlayMode('online-lobby');
+  }, [t.roomLost]);
+  useOnlineGame(
+    appPlayMode === 'online-lobby' || isOnline,
+    handleOnlineGameStart,
+    handleOnlineRoomLost
+  );
 
   // 移動可能先を取得
   const validMoves = getValidMoves();
-
-  // オンラインゲームで自分のターンかどうか
-  const isMyTurn = !isOnline || (playerColor === displayCurrentTurn);
-  const canPlay = isMyTurn && playerColor !== 'spectator';
 
   // CPUの手番を実行
   useEffect(() => {
@@ -67,79 +74,68 @@ function App() {
   }, [isCpu, currentTurn, winner, makeCpuMove]);
 
   const handleCellClick = (coord: HexCoord) => {
-    if (displayWinner) return;
-    if (isOnline && !canPlay) return;
+    if (winner || !isMyTurn) return;
     if (isCpu && currentTurn === 'white') return; // CPUのターン中は操作不可
 
-    const piece = getPieceAt(coord);
-
     if (validMoves.some(m => coordEquals(m, coord))) {
-      movePieces(coord);
-
-      if (isOnline && roomId) {
-        setTimeout(() => {
-          const state = useGameStore.getState();
-          sendMove(roomId, {
-            pieces: state.pieces,
-            currentTurn: state.currentTurn,
-            blackPiecesOut: state.blackPiecesOut,
-            whitePiecesOut: state.whitePiecesOut,
-            gameMode: state.gameMode,
-            playMode: state.playMode,
-            difficulty: state.difficulty,
-            winner: state.winner,
-            selectedPieceIds: [],
-          });
-        }, 0);
+      if (isOnline) {
+        // 盤面はサーバーの判定を待って更新する
+        const pieceId = selectedPieceIds[0];
+        clearSelection();
+        sendMove(pieceId, coord).catch(() => {
+          // 応答がなければ通信が切れている。再接続するとサーバーの盤面が届く
+        });
+      } else {
+        movePieces(coord);
       }
       return;
     }
 
-    if (piece) {
-      if (piece.color === displayCurrentTurn && (piece.color === playerColor || !isOnline)) {
-        if (isCpu && piece.color === 'white') return; // CPUの駒は選択不可
-        if (selectedPieceIds.includes(piece.id)) {
-          deselectPiece(piece.id);
-        } else {
-          selectPiece(piece.id);
-        }
-      } else {
-        clearSelection();
-      }
+    const piece = getPieceAt(coord);
+    if (piece?.color === currentTurn && !selectedPieceIds.includes(piece.id)) {
+      selectPiece(piece.id);
     } else {
       clearSelection();
     }
   };
 
-  const handleOnlineGameStart = (gameState: GameState, _isOnline: boolean) => {
-    setOnlineGameState(gameState);
-    setAppPlayMode('online-game');
-    useGameStore.setState({
-      pieces: gameState.pieces,
-      currentTurn: gameState.currentTurn,
-      blackPiecesOut: gameState.blackPiecesOut,
-      whitePiecesOut: gameState.whitePiecesOut,
-      gameMode: gameState.gameMode,
-      playMode: gameState.playMode,
-      difficulty: gameState.difficulty,
-      winner: gameState.winner,
-      selectedPieceIds: [],
-    });
-  };
-
-  const handleBackToMenu = () => {
+  const handleBackToMenu = useCallback(() => {
     setAppPlayMode('menu');
-    setOnlineGameState(null);
-    resetOnlineStore();
     resetGame();
-  };
+  }, [resetGame]);
+
+  // Android のハードウェア戻るボタン。既定の動作（即アプリ終了）を、画面遷移に合わせて上書きする
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    const listener = CapacitorApp.addListener('backButton', () => {
+      if (appPlayMode === 'menu') {
+        CapacitorApp.exitApp();
+      } else {
+        handleBackToMenu();
+      }
+    });
+    return () => {
+      listener.then((handle) => handle.remove());
+    };
+  }, [appPlayMode, handleBackToMenu]);
 
   const handleResetGame = () => {
-    if (isOnline && roomId) {
-      resetOnlineGame(roomId);
+    if (isOnline) {
+      resetOnlineGame().catch(() => {});
     } else {
       resetGame();
     }
+  };
+
+  const handleStartLocalGame = () => {
+    setPlayMode('local'); // 直前がCPU対戦だと、白のコマを選べないままになる
+    resetGame();
+    setAppPlayMode('local');
+  };
+
+  const handleOpenOnlineLobby = () => {
+    setOnlineNotice(null);
+    setAppPlayMode('online-lobby');
   };
 
   const handleStartCpuGame = (diff: Difficulty) => {
@@ -150,7 +146,7 @@ function App() {
   // メニュー画面
   if (appPlayMode === 'menu') {
     return (
-      <div className="h-screen bg-gray-900 flex flex-col items-center justify-center p-4 overflow-hidden">
+      <div className="relative h-screen bg-gray-900 flex flex-col items-center justify-center p-4 overflow-hidden">
         {/* 言語切替 */}
         <div className="absolute top-4 right-4">
           <button
@@ -165,7 +161,7 @@ function App() {
 
         <div className="flex flex-col gap-3 sm:gap-4 w-56 sm:w-64">
           <button
-            onClick={() => setAppPlayMode('local')}
+            onClick={handleStartLocalGame}
             className="py-3 sm:py-4 bg-blue-600 text-white font-bold rounded-lg text-lg sm:text-xl hover:bg-blue-500"
           >
             {t.localPlay}
@@ -176,12 +172,14 @@ function App() {
           >
             {t.vsCpu}
           </button>
-          <button
-            onClick={() => setAppPlayMode('online-lobby')}
-            className="py-3 sm:py-4 bg-green-600 text-white font-bold rounded-lg text-lg sm:text-xl hover:bg-green-500"
-          >
-            {t.onlinePlay}
-          </button>
+          {isOnlineAvailable && (
+            <button
+              onClick={handleOpenOnlineLobby}
+              className="py-3 sm:py-4 bg-green-600 text-white font-bold rounded-lg text-lg sm:text-xl hover:bg-green-500"
+            >
+              {t.onlinePlay}
+            </button>
+          )}
         </div>
 
         <p className="text-gray-500 mt-6 sm:mt-8 text-xs sm:text-sm text-center">
@@ -305,9 +303,9 @@ function App() {
   if (appPlayMode === 'online-lobby') {
     return (
       <OnlineLobby
-        onGameStart={handleOnlineGameStart}
-        onBackToLocal={handleBackToMenu}
+        onBack={handleBackToMenu}
         language={language}
+        notice={onlineNotice}
       />
     );
   }
@@ -324,7 +322,12 @@ function App() {
           <span className="text-gray-400">{t.room}: </span>
           <span className="text-yellow-400 font-mono">{roomId}</span>
           <span className="text-gray-400 ml-2">{t.you}: </span>
-          <span className="text-white font-bold">{playerColor}</span>
+          <span className="text-white font-bold">
+            {playerColor === 'spectator' || !playerColor ? t.spectator : t[playerColor]}
+          </span>
+          {(!connected || !opponentConnected) && (
+            <span className="text-red-400 ml-2">{connected ? t.opponentAway : t.reconnecting}</span>
+          )}
         </div>
       )}
 
@@ -341,7 +344,7 @@ function App() {
           <button
             onClick={() => setGameMode('wrestle')}
             className={`px-2 sm:px-3 py-1 rounded text-sm font-bold ${
-              displayGameMode === 'wrestle'
+              gameMode === 'wrestle'
                 ? 'bg-blue-600 text-white'
                 : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
             }`}
@@ -351,7 +354,7 @@ function App() {
           <button
             onClick={() => setGameMode('lineup')}
             className={`px-2 sm:px-3 py-1 rounded text-sm font-bold ${
-              displayGameMode === 'lineup'
+              gameMode === 'lineup'
                 ? 'bg-blue-600 text-white'
                 : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
             }`}
@@ -362,25 +365,25 @@ function App() {
       )}
 
       {/* 勝利表示（絵文字なし） */}
-      {displayWinner && (
+      {winner && (
         <div className="winner-banner p-3 bg-gradient-to-r from-yellow-500 via-yellow-400 to-yellow-500 text-gray-900 text-xl font-bold rounded-lg shadow-lg">
           <div className="flex items-center justify-center">
-            <span>{displayWinner === 'black' ? (isCpu ? t.youWin : t.blackWins) : (isCpu ? t.cpuWins : t.whiteWins)}</span>
+            <span>{winner === 'black' ? (isCpu ? t.youWin : t.blackWins) : (isCpu ? t.cpuWins : t.whiteWins)}</span>
           </div>
         </div>
       )}
 
       {/* ゲーム情報 */}
       {(() => {
-        const blackRemaining = displayPieces.filter(p => p.color === 'black').length;
-        const whiteRemaining = displayPieces.filter(p => p.color === 'white').length;
+        const blackRemaining = pieces.filter(p => p.color === 'black').length;
+        const whiteRemaining = pieces.filter(p => p.color === 'white').length;
         return (
           <div className="flex gap-4 text-white">
-            <div className={`w-20 px-2 py-1 rounded flex items-center justify-between ${displayCurrentTurn === 'black' && !displayWinner ? 'bg-yellow-600' : 'bg-gray-700'}`}>
+            <div className={`w-20 px-2 py-1 rounded flex items-center justify-between ${currentTurn === 'black' && !winner ? 'bg-yellow-600' : 'bg-gray-700'}`}>
               <span className="text-xs font-bold">{isCpu ? t.you : t.black}</span>
               <span className="text-lg font-mono font-bold">{blackRemaining}</span>
             </div>
-            <div className={`w-20 px-2 py-1 rounded flex items-center justify-between ${displayCurrentTurn === 'white' && !displayWinner ? 'bg-yellow-600' : 'bg-gray-700'}`}>
+            <div className={`w-20 px-2 py-1 rounded flex items-center justify-between ${currentTurn === 'white' && !winner ? 'bg-yellow-600' : 'bg-gray-700'}`}>
               <span className="text-xs font-bold">{isCpu ? t.cpu : t.white}</span>
               <span className="text-lg font-mono font-bold">{whiteRemaining}</span>
             </div>
@@ -392,9 +395,9 @@ function App() {
       <div className="flex-1 w-full max-w-md flex items-center justify-center">
         <div className="w-full aspect-square">
           <HexBoard
-            pieces={displayPieces}
+            pieces={pieces}
             selectedPieceIds={selectedPieceIds}
-            highlightedCells={(!isCpu || currentTurn === 'black') ? validMoves : []}
+            highlightedCells={validMoves}
             onCellClick={handleCellClick}
           />
         </div>
@@ -406,17 +409,22 @@ function App() {
           ? t.cpuThinking
           : selectedPieceIds.length > 0
           ? `${validMoves.length} ${t.moves}`
+          : isOnline && !winner && playerColor !== 'spectator'
+          ? (isMyTurn ? t.yourTurn : t.opponentTurn)
           : t.tapPiece}
       </div>
 
       {/* ボタン */}
       <div className="flex gap-2 sm:gap-4">
-        <button
-          onClick={handleResetGame}
-          className="px-3 py-1 text-sm bg-gray-700 text-white rounded hover:bg-gray-600"
-        >
-          {t.reset}
-        </button>
+        {/* オンラインでは、決着後に対局者だけがもう一度始められる */}
+        {(!isOnline || (winner && playerColor !== 'spectator')) && (
+          <button
+            onClick={handleResetGame}
+            className="px-3 py-1 text-sm bg-gray-700 text-white rounded hover:bg-gray-600"
+          >
+            {isOnline ? t.rematch : t.reset}
+          </button>
+        )}
         <button
           onClick={handleBackToMenu}
           className="px-3 py-1 text-sm bg-gray-700 text-white rounded hover:bg-gray-600"

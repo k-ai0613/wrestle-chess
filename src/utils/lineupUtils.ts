@@ -59,14 +59,3 @@ export function checkLineup(pieces: Piece[], color: PieceColor): boolean {
 
   return false;
 }
-
-// 勝者を判定（5目並べモード用）
-export function getLineupWinner(pieces: Piece[]): PieceColor | null {
-  if (checkLineup(pieces, 'black')) {
-    return 'black';
-  }
-  if (checkLineup(pieces, 'white')) {
-    return 'white';
-  }
-  return null;
-}

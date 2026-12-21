@@ -37,7 +37,16 @@ interface Translations {
   joining: string;
   enterRoomId: string;
   invalidRoomId: string;
-  playerLeft: string;
+  opponentAway: string;
+  reconnecting: string;
+  roomLost: string;
+  roomNotFound: string;
+  connectionError: string;
+  slowServer: string;
+  yourTurn: string;
+  opponentTurn: string;
+  spectator: string;
+  rematch: string;
 }
 
 const translations: Record<Language, Translations> = {
@@ -78,7 +87,16 @@ const translations: Record<Language, Translations> = {
     joining: '参加中...',
     enterRoomId: 'ルームIDを入力',
     invalidRoomId: '無効なルームID（A-Z, 0-9のみ、最大6文字）',
-    playerLeft: 'が退出しました',
+    opponentAway: '相手の接続が切れています',
+    reconnecting: '再接続しています...',
+    roomLost: '対戦が終了しました（部屋がなくなりました）',
+    roomNotFound: 'ルームが見つかりません',
+    connectionError: '接続できませんでした。時間をおいて試してください',
+    slowServer: 'サーバーの準備に1分ほどかかることがあります',
+    yourTurn: 'あなたの番です',
+    opponentTurn: '相手の番です',
+    spectator: '観戦',
+    rematch: 'もう一度',
   },
   en: {
     title: 'Wrestle Chess',
@@ -117,7 +135,16 @@ const translations: Record<Language, Translations> = {
     joining: 'Joining...',
     enterRoomId: 'Enter Room ID',
     invalidRoomId: 'Invalid room ID (A-Z, 0-9 only, max 6 chars)',
-    playerLeft: 'left the game',
+    opponentAway: 'Opponent is disconnected',
+    reconnecting: 'Reconnecting...',
+    roomLost: 'The match has ended (room closed)',
+    roomNotFound: 'Room not found',
+    connectionError: 'Could not connect. Please try again later',
+    slowServer: 'The server may take about a minute to start',
+    yourTurn: 'Your turn',
+    opponentTurn: "Opponent's turn",
+    spectator: 'Spectating',
+    rematch: 'Play again',
   },
 };
 

@@ -1,99 +1,12 @@
 import { create } from 'zustand';
-import type { GameState, Piece, HexCoord, GameMode, PieceColor, PlayMode, Difficulty } from '../types';
-import { coordEquals, hexDistance } from '../utils/hexUtils';
-import { checkLinePush, getPushMoveCoords, executePush, type PushResult } from '../utils/pushUtils';
-import { getLineupWinner } from '../utils/lineupUtils';
+import type { GameState, Piece, HexCoord, GameMode, PlayMode, Difficulty } from '../types';
+import { coordEquals, addCoords } from '../utils/hexUtils';
+import { getPushMoveCoords } from '../utils/pushUtils';
+import { applyMove, createInitialGameState, createInitialPieces } from '../utils/gameRules';
 import { getBestMove } from '../utils/aiUtils';
-
-// 座標がボード内か検証
-function isValidBoardPosition(coord: HexCoord): boolean {
-  return hexDistance(coord, { q: 0, r: 0 }) <= 4;
-}
-
-// 移動方向が有効か検証
-function isValidDirection(direction: HexCoord): boolean {
-  return (
-    Math.abs(direction.q) <= 1 &&
-    Math.abs(direction.r) <= 1 &&
-    Math.abs(direction.q + direction.r) <= 1 &&
-    (direction.q !== 0 || direction.r !== 0)
-  );
-}
-
-// プッシュ実行＋勝利判定の共通ロジック
-function executeAndJudge(
-  pushResult: PushResult,
-  pieces: Piece[],
-  blackPiecesOut: number,
-  whitePiecesOut: number,
-  gameMode: GameMode
-): {
-  newPieces: Piece[];
-  newBlackPiecesOut: number;
-  newWhitePiecesOut: number;
-  newWinner: PieceColor | null;
-} {
-  const result = executePush(pushResult, pieces);
-  const newPieces = result.pieces;
-  let newBlackPiecesOut = blackPiecesOut;
-  let newWhitePiecesOut = whitePiecesOut;
-  let newWinner: PieceColor | null = null;
-
-  for (const pushedOut of pushResult.pushedOutPieces) {
-    if (pushedOut.color === 'black') {
-      newBlackPiecesOut++;
-    } else {
-      newWhitePiecesOut++;
-    }
-  }
-
-  if (gameMode === 'wrestle') {
-    if (newBlackPiecesOut >= 6) {
-      newWinner = 'white';
-    } else if (newWhitePiecesOut >= 6) {
-      newWinner = 'black';
-    }
-  } else if (gameMode === 'lineup') {
-    newWinner = getLineupWinner(newPieces);
-  }
-
-  return { newPieces, newBlackPiecesOut, newWhitePiecesOut, newWinner };
-}
-
-// 初期配置を生成
-function createInitialPieces(): Piece[] {
-  const pieces: Piece[] = [];
-  let id = 0;
-
-  // 黒のコマ配置（上側）
-  for (let q = 0; q <= 4; q++) {
-    pieces.push({ id: `black-${id++}`, color: 'black', position: { q, r: -4 } });
-  }
-  for (let q = -1; q <= 4; q++) {
-    pieces.push({ id: `black-${id++}`, color: 'black', position: { q, r: -3 } });
-  }
-  for (let q = 0; q <= 2; q++) {
-    pieces.push({ id: `black-${id++}`, color: 'black', position: { q, r: -2 } });
-  }
-
-  id = 0;
-  // 白のコマ配置（下側）
-  for (let q = -4; q <= 0; q++) {
-    pieces.push({ id: `white-${id++}`, color: 'white', position: { q, r: 4 } });
-  }
-  for (let q = -4; q <= 1; q++) {
-    pieces.push({ id: `white-${id++}`, color: 'white', position: { q, r: 3 } });
-  }
-  for (let q = -2; q <= 0; q++) {
-    pieces.push({ id: `white-${id++}`, color: 'white', position: { q, r: 2 } });
-  }
-
-  return pieces;
-}
 
 interface GameStore extends GameState {
   selectPiece: (pieceId: string) => void;
-  deselectPiece: (pieceId: string) => void;
   clearSelection: () => void;
   movePieces: (to: HexCoord) => void;
   resetGame: () => void;
@@ -107,17 +20,7 @@ interface GameStore extends GameState {
   getValidMoves: () => HexCoord[];
 }
 
-const initialState: GameState = {
-  pieces: createInitialPieces(),
-  currentTurn: 'black',
-  blackPiecesOut: 0,
-  whitePiecesOut: 0,
-  gameMode: 'wrestle',
-  playMode: 'local',
-  difficulty: 'normal',
-  winner: null,
-  selectedPieceIds: [],
-};
+const initialState: GameState = createInitialGameState('wrestle');
 
 export const useGameStore = create<GameStore>((set, get) => ({
   ...initialState,
@@ -140,88 +43,35 @@ export const useGameStore = create<GameStore>((set, get) => ({
     set({ selectedPieceIds: [pieceId] });
   },
 
-  deselectPiece: (_pieceId: string) => {
-    set({ selectedPieceIds: [] });
-  },
-
   clearSelection: () => {
     set({ selectedPieceIds: [] });
   },
 
   movePieces: (to: HexCoord) => {
-    const { pieces, selectedPieceIds, currentTurn, blackPiecesOut, whitePiecesOut, gameMode, winner } = get();
+    const state = get();
+    if (state.selectedPieceIds.length === 0) return;
 
-    // ゲーム終了時は移動不可
-    if (winner) return;
-
-    if (selectedPieceIds.length === 0) return;
-
-    // 座標検証
-    if (!isValidBoardPosition(to)) return;
-
-    const selectedPiece = pieces.find(p => p.id === selectedPieceIds[0]);
-    if (!selectedPiece) return;
-
-    // 選択されたピースが現在のターンの色か検証
-    if (selectedPiece.color !== currentTurn) return;
-
-    const direction = {
-      q: to.q - selectedPiece.position.q,
-      r: to.r - selectedPiece.position.r,
-    };
-
-    // 方向検証
-    if (!isValidDirection(direction)) return;
-
-    const pushResult = checkLinePush(selectedPiece, direction, pieces);
-    if (!pushResult.canPush) return;
-
-    const { newPieces, newBlackPiecesOut, newWhitePiecesOut, newWinner } =
-      executeAndJudge(pushResult, pieces, blackPiecesOut, whitePiecesOut, gameMode);
-
-    set({
-      pieces: newPieces,
-      currentTurn: currentTurn === 'black' ? 'white' : 'black',
-      selectedPieceIds: [],
-      blackPiecesOut: newBlackPiecesOut,
-      whitePiecesOut: newWhitePiecesOut,
-      winner: newWinner,
-    });
+    const next = applyMove(state, state.selectedPieceIds[0], to);
+    if (next) set({ ...next, selectedPieceIds: [] });
   },
 
   makeCpuMove: () => {
-    const { pieces, currentTurn, blackPiecesOut, whitePiecesOut, gameMode, difficulty, winner } = get();
+    const state = get();
+    if (state.winner || state.currentTurn !== 'white') return;
 
-    if (winner) return;
-    if (currentTurn !== 'white') return;
+    const move = getBestMove(state.pieces, 'white', state.difficulty, state.gameMode);
+    const piece = move && state.pieces.find(p => p.id === move.pieceId);
+    if (!move || !piece) return;
 
-    const move = getBestMove(pieces, 'white', difficulty);
-    if (!move) return;
-
-    const piece = pieces.find(p => p.id === move.pieceId);
-    if (!piece) return;
-
-    const pushResult = checkLinePush(piece, move.direction, pieces);
-    if (!pushResult.canPush) return;
-
-    const { newPieces, newBlackPiecesOut, newWhitePiecesOut, newWinner } =
-      executeAndJudge(pushResult, pieces, blackPiecesOut, whitePiecesOut, gameMode);
-
-    set({
-      pieces: newPieces,
-      currentTurn: 'black',
-      selectedPieceIds: [],
-      blackPiecesOut: newBlackPiecesOut,
-      whitePiecesOut: newWhitePiecesOut,
-      winner: newWinner,
-    });
+    const next = applyMove(state, move.pieceId, addCoords(piece.position, move.direction));
+    if (next) set({ ...next, selectedPieceIds: [] });
   },
 
   resetGame: () => {
     const { gameMode, playMode, difficulty } = get();
     set({
       ...initialState,
-      pieces: createInitialPieces(),
+      pieces: createInitialPieces(gameMode),
       gameMode,
       playMode,
       difficulty,
@@ -232,7 +82,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const { playMode, difficulty } = get();
     set({
       ...initialState,
-      pieces: createInitialPieces(),
+      pieces: createInitialPieces(mode),
       gameMode: mode,
       playMode,
       difficulty,

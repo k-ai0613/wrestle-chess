@@ -6,6 +6,29 @@ body {
   background-color: #111827;
 }
 
+/* ネイティブアプリ用：ノッチやジェスチャーバーの領域を避ける。
+   Web では inset が 0 なので見た目は変わらない。
+   --safe-area-inset-* は Capacitor(Android) が注入する。無い環境では env() を使う */
+:root {
+  --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --sar: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --sal: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+}
+
+#root {
+  padding: var(--sat) var(--sar) var(--sab) var(--sal);
+}
+
+/* 各画面は h-screen / min-h-screen で組まれているため、余白の分だけ縮めて画面外へのはみ出しを防ぐ */
+.h-screen {
+  height: calc(100vh - var(--sat) - var(--sab));
+}
+
+.min-h-screen {
+  min-height: calc(100vh - var(--sat) - var(--sab));
+}
+
 /* アニメーション定義 */
 @keyframes pulse {
   0%, 100% {

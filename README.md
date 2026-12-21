@@ -1,73 +1,25 @@
-# React + TypeScript + Vite
+# Wrestle Chess
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+六角形の盤で相手のコマを押し出す、2人用の戦略ゲームです。
 
-Currently, two official plugins are available:
+- **押し出し：** 相手のコマを6個、盤の外に押し出せば勝ち
+- **整列：** 自分のコマを一直線に5個並べれば勝ち
+- **対戦：** ローカル（1台で2人）、CPU（4段階）、オンライン
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## 開発
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm ci
+npm run dev                                     # 画面 http://localhost:5173
+npm ci --prefix server && npm start --prefix server   # オンライン対戦サーバー http://localhost:3001
+npm test --prefix server                        # ルール・CPU・サーバーのテスト
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+## 公開
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+1. **対戦サーバー（Render）：** `render.yaml` から作成する。`ALLOWED_ORIGINS` に画面のURLを入れる
+2. **画面（Vercel）：** 環境変数 `VITE_SERVER_URL` に対戦サーバーのURL（https）を設定してデプロイする。未設定の間は、オンライン対戦のボタンが表示されない
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+対戦中の部屋はサーバーのメモリにだけあるため、サーバーを再起動すると消えます。サーバーは1台で動かしてください。
+
+スマホアプリ化の手順は [MOBILE.md](MOBILE.md) を参照してください。

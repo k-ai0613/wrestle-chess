@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
 
 declare global {
   interface Window {
@@ -14,9 +15,11 @@ interface AdBannerProps {
 
 export function AdBanner({ slot, format = 'auto', responsive = true }: AdBannerProps) {
   const pushed = useRef(false);
+  // AdSense はアプリへの組み込みが認められていないため、ネイティブアプリでは何も表示しない
+  const isNative = Capacitor.isNativePlatform();
 
   useEffect(() => {
-    if (pushed.current) return;
+    if (isNative || pushed.current) return;
     try {
       if (window.adsbygoogle) {
         window.adsbygoogle.push({});
@@ -25,7 +28,9 @@ export function AdBanner({ slot, format = 'auto', responsive = true }: AdBannerP
     } catch (e) {
       console.error('AdSense error:', e);
     }
-  }, []);
+  }, [isNative]);
+
+  if (isNative) return null;
 
   return (
     <div className="ad-container my-4">

@@ -1,157 +1,60 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useOnlineStore } from '../store/onlineStore';
-import {
-  connectSocket,
-  disconnectSocket,
-  createRoom,
-  joinRoom,
-  onGameStart,
-  onGameStateUpdate,
-  onPlayerLeft,
-  offGameStart,
-  offGameStateUpdate,
-  offPlayerLeft,
-  getSocket,
-} from '../services/socket';
-import type { GameState } from '../types';
+import { createRoom, joinRoom } from '../services/socket';
+import { enterRoom } from '../hooks/useOnlineGame';
+import type { GameMode } from '../types';
+import type { RoomResponse } from '../utils/onlineProtocol';
 import { sanitizeRoomId, isValidRoomId } from '../utils/validation';
 import { getTranslations, type Language } from '../utils/i18n';
 
 interface OnlineLobbyProps {
-  onGameStart: (gameState: GameState, isOnline: boolean) => void;
-  onBackToLocal: () => void;
+  onBack: () => void;
   language: Language;
+  notice: string | null; // 前の対戦が終わった理由など
 }
 
-export function OnlineLobby({ onGameStart: handleGameStart, onBackToLocal, language }: OnlineLobbyProps) {
+export function OnlineLobby({ onBack, language, notice }: OnlineLobbyProps) {
   const t = getTranslations(language);
   const [joinRoomId, setJoinRoomId] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [gameMode, setGameMode] = useState<GameMode>('wrestle');
+  const [loading, setLoading] = useState<'create' | 'join' | null>(null);
+  const [error, setError] = useState<string | null>(notice);
+  const { roomId } = useOnlineStore();
 
-  const {
-    status,
-    roomId,
-    playerColor,
-    error,
-    setStatus,
-    setRoomId,
-    setPlayerColor,
-    setOpponentConnected,
-    setError,
-    reset,
-  } = useOnlineStore();
-
-  useEffect(() => {
-    // Socket接続
-    connectSocket();
-    setStatus('connected');
-
-    const socket = getSocket();
-
-    socket.on('connect', () => {
-      setStatus('connected');
-    });
-
-    socket.on('disconnect', () => {
-      setStatus('disconnected');
-    });
-
-    // ゲーム開始イベント
-    onGameStart((gameState) => {
-      setStatus('playing');
-      setOpponentConnected(true);
-      handleGameStart(gameState, true);
-    });
-
-    // ゲーム状態更新
-    onGameStateUpdate((gameState) => {
-      handleGameStart(gameState, true);
-    });
-
-    // プレイヤー退出
-    onPlayerLeft((color) => {
-      setOpponentConnected(false);
-      const labels = getTranslations(language);
-      setError(`${color === 'black' ? labels.black : labels.white} ${labels.playerLeft}`);
-    });
-
-    return () => {
-      offGameStart();
-      offGameStateUpdate();
-      offPlayerLeft();
-      disconnectSocket();
-      reset();
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const handleCreateRoom = async () => {
-    setIsLoading(true);
+  const run = async (kind: 'create' | 'join', request: () => Promise<RoomResponse>) => {
+    setLoading(kind);
     setError(null);
-
     try {
-      const result = await createRoom('wrestle');
-      if (result.success && result.roomId) {
-        setRoomId(result.roomId);
-        setPlayerColor(result.color as 'black' | 'white');
-        setStatus('in-room');
-      } else {
-        setError(result.error || (language === 'ja' ? 'ルーム作成に失敗しました' : 'Failed to create room'));
-      }
+      const res = await request();
+      if (res.success) enterRoom(res); // 相手がそろうとサーバーから盤面が届き、対局画面に切り替わる
+      else setError(res.error === 'ROOM_NOT_FOUND' ? t.roomNotFound : t.connectionError);
     } catch {
-      setError(language === 'ja' ? '接続エラー' : 'Connection error');
+      setError(t.connectionError);
     }
-
-    setIsLoading(false);
+    setLoading(null);
   };
 
-  const handleJoinRoom = async () => {
-    const sanitized = sanitizeRoomId(joinRoomId);
-    if (!isValidRoomId(sanitized)) {
+  const handleJoin = () => {
+    if (!isValidRoomId(joinRoomId)) {
       setError(t.invalidRoomId);
       return;
     }
-
-    setIsLoading(true);
-    setError(null);
-
-    try {
-      const result = await joinRoom(sanitized);
-      if (result.success && result.roomId) {
-        setRoomId(result.roomId);
-        setPlayerColor(result.color as 'black' | 'white' | 'spectator');
-        if (result.gameState) {
-          setStatus('playing');
-          handleGameStart(result.gameState, true);
-        } else {
-          setStatus('in-room');
-        }
-      } else {
-        setError(result.error || (language === 'ja' ? 'ルーム参加に失敗しました' : 'Failed to join room'));
-      }
-    } catch {
-      setError(language === 'ja' ? '接続エラー' : 'Connection error');
-    }
-
-    setIsLoading(false);
+    void run('join', () => joinRoom(joinRoomId, null));
   };
 
   return (
     <div className="h-screen bg-gray-900 flex flex-col items-center justify-center p-3 sm:p-4 overflow-hidden">
       <h1 className="text-2xl sm:text-3xl font-bold text-white mb-4 sm:mb-6">{t.onlinePlay}</h1>
 
-      {status === 'in-room' && roomId ? (
+      {roomId ? (
         // 待機画面
         <div className="bg-gray-800 p-4 sm:p-6 rounded-lg text-center">
           <h2 className="text-lg sm:text-xl text-white mb-3">{t.waiting}</h2>
           <div className="bg-gray-700 p-3 rounded mb-3">
             <p className="text-gray-400 text-xs sm:text-sm">{t.roomId}:</p>
-            <p className="text-xl sm:text-2xl font-mono text-yellow-400">{roomId}</p>
+            <p className="text-xl sm:text-2xl font-mono text-yellow-400" data-testid="room-id">{roomId}</p>
           </div>
-          <p className="text-gray-400 text-sm mb-3">
-            {t.you}: <span className="font-bold text-white">{playerColor}</span>
-          </p>
-          <p className="text-gray-500 text-xs">{t.shareId}</p>
+          <p className="text-gray-400 text-xs">{t.shareId}</p>
         </div>
       ) : (
         // ロビー画面
@@ -159,12 +62,26 @@ export function OnlineLobby({ onGameStart: handleGameStart, onBackToLocal, langu
           {/* ルーム作成 */}
           <div className="mb-4 sm:mb-6">
             <h2 className="text-lg sm:text-xl text-white mb-3">{t.createRoom}</h2>
+            <div className="flex gap-2 mb-3">
+              {(['wrestle', 'lineup'] as const).map(mode => (
+                <button
+                  key={mode}
+                  onClick={() => setGameMode(mode)}
+                  aria-pressed={gameMode === mode}
+                  className={`flex-1 py-2 rounded text-sm font-bold ${
+                    gameMode === mode ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+                  }`}
+                >
+                  {mode === 'wrestle' ? t.pushOut : t.lineUp}
+                </button>
+              ))}
+            </div>
             <button
-              onClick={handleCreateRoom}
-              disabled={isLoading}
+              onClick={() => void run('create', () => createRoom(gameMode))}
+              disabled={loading !== null}
               className="w-full py-2 sm:py-3 bg-blue-600 text-white font-bold rounded hover:bg-blue-500 disabled:opacity-50"
             >
-              {isLoading ? t.creating : t.createRoom}
+              {loading === 'create' ? t.creating : t.createRoom}
             </button>
           </div>
 
@@ -184,26 +101,28 @@ export function OnlineLobby({ onGameStart: handleGameStart, onBackToLocal, langu
               spellCheck={false}
             />
             <button
-              onClick={handleJoinRoom}
-              disabled={isLoading}
+              onClick={handleJoin}
+              disabled={loading !== null}
               className="w-full py-2 sm:py-3 bg-green-600 text-white font-bold rounded hover:bg-green-500 disabled:opacity-50"
             >
-              {isLoading ? t.joining : t.joinRoom}
+              {loading === 'join' ? t.joining : t.joinRoom}
             </button>
           </div>
+
+          {loading && <p className="mt-3 text-gray-400 text-xs text-center">{t.slowServer}</p>}
         </div>
       )}
 
       {/* エラー表示 */}
       {error && (
-        <div className="mt-3 p-3 bg-red-600 text-white text-sm rounded">
+        <div className="mt-3 p-3 bg-red-600 text-white text-sm rounded" role="alert">
           {error}
         </div>
       )}
 
       {/* 戻るボタン */}
       <button
-        onClick={onBackToLocal}
+        onClick={onBack}
         className="mt-4 sm:mt-6 px-4 py-2 text-sm bg-gray-700 text-white rounded hover:bg-gray-600"
       >
         {t.back}
