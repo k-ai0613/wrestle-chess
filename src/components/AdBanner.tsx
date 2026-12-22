@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 
 declare global {
   interface Window {
-    adsbygoogle: unknown[];
+    adsbygoogle?: unknown[];
   }
 }
 
@@ -21,10 +21,9 @@ export function AdBanner({ slot, format = 'auto', responsive = true }: AdBannerP
   useEffect(() => {
     if (isNative || pushed.current) return;
     try {
-      if (window.adsbygoogle) {
-        window.adsbygoogle.push({});
-        pushed.current = true;
-      }
+      // 広告の部品がまだ届いていなくても、ここに入れておけば届いたときに処理される
+      (window.adsbygoogle ??= []).push({});
+      pushed.current = true;
     } catch (e) {
       console.error('AdSense error:', e);
     }

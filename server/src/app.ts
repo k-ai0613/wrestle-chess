@@ -1,22 +1,46 @@
-import { createServer, type Server as HttpServer } from 'node:http';
-import { Server } from 'socket.io';
+import { createServer, type IncomingMessage, type Server as HttpServer } from 'node:http';
+import { Server, type Socket } from 'socket.io';
 import type { ClientToServerEvents, ServerToClientEvents } from '../../src/utils/onlineProtocol';
-import { RoomManager } from './rooms';
+import { UNKNOWN_CLIENT, clientNetwork } from './clientAddress';
+import { RoomManager, type Change, type RoomLimits } from './rooms';
 
-interface Options {
+interface Options extends Partial<RoomLimits> {
   allowedOrigins: string[]; // 空なら制限しない（開発用）
-  seatGraceMs?: number;
+  // 中継サーバーが接続元のアドレスを入れるヘッダー。無ければ、直接つないできた相手のアドレスを使う
+  clientIpHeader?: string;
+  rateWindowMs?: number; // 操作の数を数える区切り
 }
 
-// 1接続あたり、10秒間に受け付ける操作の数
-const RATE_WINDOW_MS = 10_000;
-const RATE_LIMIT = 60;
+const MINUTE = 60_000;
 
-export function createGameServer({ allowedOrigins, seatGraceMs = 60_000 }: Options): {
+// 10秒間に受け付ける操作の数。1つの回線の全部の操作と、
+// 1つの接続元（大勢が同じアドレスを共有することがある）からの部屋の作成・入室の合計
+const RATE_LIMIT = 60;
+const CLIENT_RATE_LIMIT = 600;
+// 1つの回線でこれを超えたら切る
+const FLOOD_LIMIT = 600;
+const CONNECTIONS_PER_CLIENT = 200;
+// 接続元が分からない人はまとめて1つに数えるので、接続元ごとの上限をこの倍率で広げる
+const UNKNOWN_FACTOR = 10;
+const limitFor = (client: string, limit: number) => (client === UNKNOWN_CLIENT ? limit * UNKNOWN_FACTOR : limit);
+
+type GameSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
+
+export function createGameServer({
+  allowedOrigins,
+  clientIpHeader,
+  seatGraceMs = 10 * MINUTE,
+  turnMs = 3 * MINUTE,
+  firstTurnMs = 10 * MINUTE,
+  maxRooms = 2000,
+  roomsPerClient = 20, // 携帯回線や学校では、多くの人が同じアドレスを共有する
+  roomsForUnknown = 200,
+  rateWindowMs = 10_000,
+}: Options): {
   httpServer: HttpServer;
   close: () => Promise<void>;
 } {
-  const rooms = new RoomManager();
+  const rooms = new RoomManager({ seatGraceMs, turnMs, firstTurnMs, maxRooms, roomsPerClient, roomsForUnknown });
   const httpServer = createServer((req, res) => {
     // 稼働確認用
     const ok = req.url === '/' || req.url === '/health';
@@ -24,87 +48,158 @@ export function createGameServer({ allowedOrigins, seatGraceMs = 60_000 }: Optio
     res.end(JSON.stringify(ok ? { status: 'ok', rooms: rooms.size } : { status: 'not found' }));
   });
 
+  let warnedAt = -Infinity;
+  const clientOf = (req: IncomingMessage): string => {
+    const client = clientNetwork(clientIpHeader ? req.headers[clientIpHeader.toLowerCase()] : req.socket.remoteAddress);
+    if (client === UNKNOWN_CLIENT && Date.now() - warnedAt > 10 * MINUTE) {
+      warnedAt = Date.now();
+      console.warn(`接続元が分からない接続があります。${clientIpHeader ?? '接続元のアドレス'} を確かめてください`);
+    }
+    return client;
+  };
+
+  // つながっている回線と、その接続元
+  const connections = new Map<GameSocket['conn'], string>();
+  const hasRoomFor = (client: string) =>
+    [...connections.values()].filter(c => c === client).length < limitFor(client, CONNECTIONS_PER_CLIENT);
+
+  // 今の10秒間の操作の数（回線ごと・接続元ごと）。接続元のアドレスを残さないよう、区切りが終わったら消す
+  const used = new Map<GameSocket['conn'] | string, number>();
+  let windowTimer: ReturnType<typeof setTimeout> | undefined;
+  const countUp = (key: GameSocket['conn'] | string): number => {
+    windowTimer ??= setTimeout(() => {
+      windowTimer = undefined;
+      used.clear();
+    }, rateWindowMs);
+    const count = (used.get(key) ?? 0) + 1;
+    used.set(key, count);
+    return count;
+  };
+
   const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
     cors: { origin: allowedOrigins.length > 0 ? allowedOrigins : true },
+    // CORS は WebSocket には効かないので、接続そのものをここで確かめる
+    allowRequest: (req, decide) => {
+      const isAllowed = allowedOrigins.length === 0 || allowedOrigins.includes(req.headers.origin ?? '');
+      decide(null, isAllowed && hasRoomFor(clientOf(req)));
+    },
     maxHttpBufferSize: 10_000,
+    // 電波が切れたことに、20秒以内に気づく
+    pingInterval: 10_000,
+    pingTimeout: 10_000,
   });
 
-  const cleanUpTimers = new Set<ReturnType<typeof setTimeout>>();
+  io.engine.on('connection', (conn: GameSocket['conn']) => {
+    connections.set(conn, clientOf(conn.request));
+    conn.once('close', () => {
+      connections.delete(conn);
+      used.delete(conn);
+    });
+  });
+
+  // 部屋ごとに1つ。次の時間切れ（手番か、席を残す時間）で動く
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const schedule = (roomId: string) => {
+    clearTimeout(timers.get(roomId));
+    timers.delete(roomId);
+    const deadline = rooms.nextDeadline(roomId);
+    if (deadline === null) return;
+    timers.set(roomId, setTimeout(() => {
+      const change = rooms.expire(roomId);
+      if (change) publish(change);
+      else schedule(roomId);
+    }, Math.max(0, deadline - Date.now())));
+  };
+
+  // 部屋の変化を全員に知らせる。except には、応答で同じ内容を受け取る人を渡す
+  const publish = ({ roomId, board, seats, closed }: Change, except?: GameSocket) => {
+    if (closed) {
+      io.to(roomId).emit('roomClosed');
+      io.in(roomId).socketsLeave(roomId);
+    } else {
+      const target = except ? except.to(roomId) : io.to(roomId);
+      if (board) target.emit('gameState', rooms.getState(roomId)!, rooms.turnLeftMs(roomId));
+      for (const color of seats) target.emit('playerStatus', { color, ...rooms.seatStatus(roomId, color) });
+    }
+    schedule(roomId);
+  };
 
   io.on('connection', (socket) => {
-    let windowStart = Date.now();
-    let count = 0;
+    const client = connections.get(socket.conn) ?? UNKNOWN_CLIENT;
     // 想定外の頻度・形の呼び出しは無視する（不正な入力でサーバーを止めない）
     const accepts = (callback: unknown): boolean => {
-      const now = Date.now();
-      if (now - windowStart > RATE_WINDOW_MS) {
-        windowStart = now;
-        count = 0;
-      }
-      count++;
+      const count = countUp(socket.conn);
+      if (count > FLOOD_LIMIT) socket.disconnect(true);
       return count <= RATE_LIMIT && typeof callback === 'function';
     };
+    // 部屋の作成と入室は、接続元の合計でも制限する。対局中の操作と、席に戻る人は数えない
+    // （同じアドレスのほかの人に、対局を止められないように）
+    const acceptsEntry = () => countUp(client) <= limitFor(client, CLIENT_RATE_LIMIT);
 
-    const leaveCurrentRoom = (keepSeat: boolean) => {
-      const left = rooms.leave(socket.id, keepSeat);
-      if (!left) return;
-      void socket.leave(left.roomId);
-      if (left.color) io.to(left.roomId).emit('playerStatus', { color: left.color, connected: false });
-      if (!keepSeat) {
-        rooms.cleanUp(left.roomId, seatGraceMs);
-        return;
-      }
-      const timer = setTimeout(() => {
-        cleanUpTimers.delete(timer);
-        rooms.cleanUp(left.roomId, seatGraceMs);
-      }, seatGraceMs + 50);
-      cleanUpTimers.add(timer);
+    const leaveCurrentRoom = (keepSeat: boolean): boolean => {
+      const change = rooms.leave(socket.id, keepSeat);
+      if (!change) return false;
+      void socket.leave(change.roomId);
+      publish(change);
+      return true;
     };
 
     socket.on('createRoom', (gameMode, callback) => {
-      if (!accepts(callback)) return;
+      if (!accepts(callback) || !acceptsEntry()) return;
       leaveCurrentRoom(false);
-      const res = rooms.create(socket.id, gameMode);
+      const { res, evicted } = rooms.create(socket.id, gameMode, client);
+      evicted.forEach(change => publish(change));
       if (res.success) void socket.join(res.roomId);
       callback(res);
     });
 
     socket.on('joinRoom', (roomId, token, callback) => {
-      if (!accepts(callback)) return;
+      if (!accepts(callback) || !(rooms.holdsSeat(roomId, token) || acceptsEntry())) return;
       if (!socket.rooms.has(roomId)) leaveCurrentRoom(false);
-      const res = rooms.join(socket.id, roomId, token);
+      const { res, change, replaced } = rooms.join(socket.id, roomId, token, client);
+      if (res.success) void socket.join(res.roomId);
       callback(res);
-      if (!res.success) return;
-      void socket.join(res.roomId);
-      if (res.color !== 'spectator') {
-        socket.to(res.roomId).emit('playerStatus', { color: res.color, connected: true });
-      }
-      if (res.gameState) io.to(res.roomId).emit('gameState', res.gameState);
+      if (replaced) io.in(replaced).disconnectSockets(true);
+      if (change) publish(change, socket);
     });
 
     socket.on('move', (pieceId, to, callback) => {
       if (!accepts(callback)) return;
-      const roomId = rooms.move(socket.id, pieceId, to);
-      callback({ success: roomId !== null });
-      if (roomId) io.to(roomId).emit('gameState', rooms.getState(roomId)!);
+      const change = rooms.move(socket.id, pieceId, to);
+      callback({ success: change !== null });
+      if (change) publish(change);
+    });
+
+    socket.on('resign', (callback) => {
+      if (!accepts(callback)) return;
+      const change = rooms.resign(socket.id);
+      callback({ success: change !== null });
+      if (change) publish(change);
     });
 
     socket.on('resetGame', (callback) => {
       if (!accepts(callback)) return;
-      const roomId = rooms.reset(socket.id);
-      callback({ success: roomId !== null });
-      if (roomId) io.to(roomId).emit('gameState', rooms.getState(roomId)!);
+      const offer = rooms.offerRematch(socket.id);
+      callback({ success: offer !== null });
+      if (!offer) return;
+      if (!offer.change.board) io.to(offer.change.roomId).emit('rematchOffered', offer.color);
+      publish(offer.change);
     });
 
-    socket.on('leaveRoom', () => leaveCurrentRoom(false));
-    socket.on('disconnect', () => leaveCurrentRoom(true));
+    // 部屋にいる人の退室は、頻度の制限に関係なく受け付ける（席を残さないため）
+    socket.on('leaveRoom', (callback) => {
+      const left = leaveCurrentRoom(false);
+      if ((accepts(callback) || left) && typeof callback === 'function') callback({ success: true });
+    });
+    socket.on('disconnect', () => void leaveCurrentRoom(true));
   });
 
   return {
     httpServer,
     close: async () => {
-      cleanUpTimers.forEach(clearTimeout);
       await io.close();
+      timers.forEach(clearTimeout);
+      clearTimeout(windowTimer);
     },
   };
 }

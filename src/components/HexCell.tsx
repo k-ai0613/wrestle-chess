@@ -8,6 +8,7 @@ interface HexCellProps {
   piece: Piece | null;
   isSelected: boolean;
   isHighlighted: boolean;
+  isLastMoved: boolean;
   onClick: () => void;
 }
 
@@ -18,6 +19,7 @@ export function HexCell({
   piece,
   isSelected,
   isHighlighted,
+  isLastMoved,
   onClick,
 }: HexCellProps) {
   const hexPath = getHexagonPath(size * 0.95);
@@ -27,6 +29,10 @@ export function HexCell({
   let strokeColor = '#1f2937';
   let strokeWidth = 1.5;
 
+  if (isLastMoved) {
+    strokeColor = '#93c5fd'; // 直前に動いたマス（水色の枠）
+    strokeWidth = 2.5;
+  }
   if (isHighlighted) {
     fillColor = '#065f46'; // 移動可能先（深緑）
     strokeColor = '#10b981';
@@ -40,7 +46,7 @@ export function HexCell({
 
   // コマのグラデーション風カラー
   const pieceColor = piece?.color === 'black'
-    ? { main: '#1f2937', highlight: '#374151', stroke: '#4b5563' }
+    ? { main: '#1f2937', highlight: '#374151', stroke: '#b0b7c3' } // 縁は、どの色のマスとも明るさの比が3:1以上
     : { main: '#e5e7eb', highlight: '#f9fafb', stroke: '#9ca3af' };
 
   return (

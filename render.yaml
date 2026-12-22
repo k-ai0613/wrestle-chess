@@ -3,11 +3,18 @@ services:
   - type: web
     name: wrestle-chess-server
     runtime: node
+    plan: free # 省略すると有料プランで作られる
+    region: singapore # 日本に近い。作った後は変えられない
     buildCommand: npm ci --prefix server
     startCommand: npm start --prefix server
     healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: 22
+      - key: NODE_ENV
+        value: production
       - key: ALLOWED_ORIGINS
         value: https://wrestle-chess.vercel.app,https://localhost,capacitor://localhost
+      # 接続元のアドレスが入るヘッダー（Render は Cloudflare を経由する）
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip

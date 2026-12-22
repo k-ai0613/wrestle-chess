@@ -1,5 +1,8 @@
-import type { GameState, Piece, HexCoord, PieceColor, GameMode, PlayMode, Difficulty } from '../types';
+import type { OnlineErrorCode, RoomResponse } from './onlineProtocol';
+import type { EndReason, GameState, Piece, HexCoord, PieceColor, GameMode, PlayMode, Difficulty } from '../types';
 import { hexDistance } from './hexUtils';
+
+const END_REASONS: readonly EndReason[] = ['noProgress', 'noMoves', 'resign', 'left', 'timeout'];
 
 // Room ID検証（英数字のみ、最大6文字）
 export function isValidRoomId(roomId: string): boolean {
@@ -93,7 +96,12 @@ export function isValidGameState(state: unknown): state is GameState {
   if (!isValidDifficulty(s.difficulty)) return false;
 
   // winner検証
-  if (s.winner !== null && !isValidPieceColor(s.winner)) return false;
+  if (s.winner !== null && s.winner !== 'draw' && !isValidPieceColor(s.winner)) return false;
+  if (s.endReason !== null && !END_REASONS.some(reason => reason === s.endReason)) return false;
+
+  // 直前の手と、押し出しの無い手数の検証
+  if (!Number.isInteger(s.movesSincePushOut) || (s.movesSincePushOut as number) < 0) return false;
+  if (!Array.isArray(s.lastMoved) || s.lastMoved.length > 28 || !s.lastMoved.every(isValidHexCoord)) return false;
 
   // selectedPieceIds検証
   if (!Array.isArray(s.selectedPieceIds)) return false;
@@ -102,6 +110,32 @@ export function isValidGameState(state: unknown): state is GameState {
   }
 
   return true;
+}
+
+// 対戦サーバーの応答の検証。画面とサーバーの版がずれたときに、画面が壊れないようにする
+const ERROR_CODES: readonly OnlineErrorCode[] =
+  ['ROOM_NOT_FOUND', 'ROOM_FULL', 'TOO_MANY_ROOMS', 'INVALID_REQUEST', 'SERVER_BUSY'];
+
+function isSeatStatus(status: unknown): boolean {
+  if (!status || typeof status !== 'object') return false;
+  const { connected, left } = status as Record<string, unknown>;
+  return typeof connected === 'boolean' && typeof left === 'boolean';
+}
+
+export function isValidRoomResponse(res: unknown): res is RoomResponse {
+  if (!res || typeof res !== 'object') return false;
+  const r = res as Record<string, unknown>;
+  if (r.success !== true) return r.success === false && ERROR_CODES.some(code => code === r.error);
+
+  if (!isValidRoomId(r.roomId as string)) return false;
+  if (r.color !== 'spectator' && !isValidPieceColor(r.color)) return false;
+  if (r.token !== null && typeof r.token !== 'string') return false;
+  if (r.gameState !== null && !isValidGameState(r.gameState)) return false;
+  if (r.turnLeftMs !== null && !Number.isFinite(r.turnLeftMs)) return false;
+  if (!r.seats || typeof r.seats !== 'object') return false;
+  const seats = r.seats as Record<string, unknown>;
+  if (!isSeatStatus(seats.black) || !isSeatStatus(seats.white)) return false;
+  return Array.isArray(r.rematch) && r.rematch.every(isValidPieceColor);
 }
 
 // XSS対策：HTML特殊文字をエスケープ

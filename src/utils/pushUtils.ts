@@ -168,6 +168,12 @@ export function getPushMoveCoords(
   return moves;
 }
 
+// 画面で移動先として選べるマス。自分のコマがあるマスは「選び直し」に使うので除く。
+// 除いた手は、同じ列の先頭のコマから同じ向きに動かせば打てる
+export function getSelectableMoves(piece: Piece, allPieces: Piece[]): HexCoord[] {
+  return getPushMoveCoords(piece, allPieces).filter(to => getPieceAt(to, allPieces)?.color !== piece.color);
+}
+
 // プッシュを実行した結果の新しいピース配列を返す
 export function executePush(
   pushResult: PushResult,

@@ -23,6 +23,9 @@ export type PlayMode = 'local' | 'cpu';
 // CPU難易度
 export type Difficulty = 'easy' | 'normal' | 'hard' | 'expert';
 
+// 通常の勝ち（押し出し・整列）以外で終わった理由
+export type EndReason = 'noProgress' | 'noMoves' | 'resign' | 'left' | 'timeout';
+
 // ゲーム状態
 export interface GameState {
   pieces: Piece[];
@@ -32,7 +35,10 @@ export interface GameState {
   gameMode: GameMode;
   playMode: PlayMode;
   difficulty: Difficulty;
-  winner: PieceColor | null;
+  winner: PieceColor | 'draw' | null;
+  endReason: EndReason | null; // 通常の勝ちと対局中は null
+  movesSincePushOut: number;   // 最後の押し出しから数えた手数（両者の合計）
+  lastMoved: HexCoord[];       // 直前の手で動いたコマの、元の場所と移動先
   selectedPieceIds: string[];
 }
 

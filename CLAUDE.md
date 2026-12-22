@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+人の確認: 置かない（2026-12-22 利用者の指示。コード・設計・計画の中身の確認は AI のレビューと裁定で閉じる）
+
 ## Commands
 
 ```bash
@@ -39,12 +41,12 @@ Axial coordinates `{ q, r }` with board radius 4 (61 cells). The 6 directions ar
 
 Zustand stores (no providers needed):
 - `gameStore.ts` — Game state (pieces, turns, winner, mode).
-- `onlineStore.ts` — Online session (roomId, seat token, color, connection status).
+- `onlineStore.ts` — Online session (roomId, seat token, color, both seats' status, rematch offers, turn deadline).
 
 ### Game Logic (src/utils/) — shared by the client and `server/`
 
-- `gameRules.ts` — Initial layouts, `applyMove` (the only place that changes the board and decides the winner).
-- `pushUtils.ts` — Push mechanics (own consecutive pieces > opponent's).
+- `gameRules.ts` — Initial layouts, `applyMove` (the only place that changes the board and decides the winner or a draw). `winner` is `'black' | 'white' | 'draw' | null`; `endReason` says why when it was not a normal win.
+- `pushUtils.ts` — Push mechanics (own consecutive pieces > opponent's). The UI uses `getSelectableMoves`, which leaves out cells with your own pieces: tapping one means reselecting.
 - `lineupUtils.ts` — 5-in-a-row detection.
 - `aiUtils.ts` — CPU: alpha-beta with iterative deepening and a time limit (depth: normal=2, hard=3, expert=4).
 
@@ -52,6 +54,7 @@ Zustand stores (no providers needed):
 
 - `wrestle` — Push 6 opponent pieces off the board to win.
 - `lineup` — Align 5 pieces to win. Uses its own initial layout: the wrestle layout already contains 5 in a row.
+- Draw (both modes) — 150 moves in total without a push-out (`NO_PUSH_OUT_LIMIT`), or the next player has no legal move.
 
 ### Play Modes
 
@@ -66,17 +69,25 @@ Zustand stores (no providers needed):
 ### Online Multiplayer
 
 - `server/` is authoritative: clients send only `(pieceId, to)`; the server applies `gameRules.ts` and broadcasts the board. Event types: `src/utils/onlineProtocol.ts`.
-- A seat is kept for 60 s after a disconnect; the client rejoins with its token (`src/hooks/useOnlineGame.ts`).
+- `server/src/rooms.ts` holds the room rules (no I/O) and returns a `Change`; `server/src/app.ts` publishes it and runs one timer per room.
+- A match starts when both seats are filled and connected. Each move has 3 minutes (10 for the first move of the first game, not of rematches); running out, resigning or leaving loses. A disconnected player keeps the seat while the match runs, and for 10 minutes while waiting or after the end. Seats are never given to others once a match has started; before that, the guest seat goes to the next visitor while its owner is disconnected.
+- A rematch needs both players and swaps who goes first.
+- The client makes the guest's seat token and saves it before joining, so a lost reply does not lose the seat. If the reply does not come or cannot be read, the client reconnects: otherwise its next action would count as leaving that seat. Leaving a running match after the confirmation deletes the token at once. Any other leave (lobby, finished match) deletes it only after the server confirms, because the connection may be dead without the client knowing: the menu hides the seat for up to 2 seconds while waiting for the reply, and a reply within 20 seconds still deletes it. Spectators reconnect with `WATCH_ONLY` and never take a seat; before the match starts, a waiting spectator can take the guest seat with a button while its owner is disconnected.
+- When a room limit (per client or total) is reached, the oldest finished room with nobody connected is closed to make space. Waiting rooms and running matches are never closed for this; if there is no finished room, creating fails.
+- A room counts for the address its owner had when taking the seat, even after they return from another network. A room that passes to the guest when the host leaves is kept even if it puts the guest over the limit.
+- Seat tokens are kept in `localStorage`, up to 3 joined rooms plus up to 3 whose join was not answered (`src/utils/seatStorage.ts`; the menu lists them all), so a reload returns to the same seat. Two tabs of one browser are therefore the same player: use another browser profile to test two players.
+- Only an explicit leave (`leaveOnlineRoom`) gives up the seat. Effect cleanup in `src/hooks/useOnlineGame.ts` just disconnects.
+- Links: `?room=ID` opens the lobby with the ID filled in, `?page=privacy|about|contact|howtoplay` opens an info page (`src/utils/entryLink.ts`).
 - Client env: `VITE_SERVER_URL`. If unset in a production build, the online button is hidden.
-- Server env: `PORT`, `ALLOWED_ORIGINS` (comma separated). `render.yaml` deploys it on Render. Rooms live in memory, so run a single instance.
+- Server env: `PORT`, `ALLOWED_ORIGINS` (comma separated; the server refuses to start in production without it), `CLIENT_IP_HEADER` (header with the client address behind a proxy; used for the per-client limits on rooms, connections, and create/join requests). `render.yaml` deploys it on Render. Rooms live in memory, so run a single instance.
 
 ### Mobile App (Capacitor)
 
 iOS/Android app wrapping the web build (Capacitor 8). Build/release steps are in `MOBILE.md`. `android/` and `ios/` (generated by `cap add`) are meant to be version-controlled; appId `com.futaai2021.wrestlechess` (immutable after store release).
 
-- `--mode native` (`npm run build:native`) outputs to `dist-native/`. The `nativeIndexHtml` plugin in `vite.config.ts` strips the AdSense loader (AdSense is not allowed inside apps) and adds `viewport-fit=cover`; it throws if `index.html` no longer matches. **Do not change the web `index.html` AdSense tag for this** — the web build must stay unchanged.
+- `--mode native` (`npm run build:native`) outputs to `dist-native/`. The `nativeIndexHtml` plugin in `vite.config.ts` strips the AdSense loader (AdSense is not allowed inside apps) and adds `viewport-fit=cover`; it throws if `index.html` no longer matches. **Do not change the web `index.html` AdSense tag for this.**
 - `AdBanner` renders nothing when `Capacitor.isNativePlatform()`.
-- Android hardware back button is handled in `App.tsx` (non-menu -> menu, menu -> exit).
+- Android hardware back button is handled in `App.tsx` (open dialog -> close it, non-menu -> menu with a confirmation during a game, menu -> exit).
 - `main.tsx` has a native-only branch: `SystemBars.setStyle(Dark)` (light status-bar text; the UI is always dark).
 - Safe-area insets: `#root` padding + `.h-screen` / `.min-h-screen` overrides in `index.css` (no effect on web, where insets are 0).
 - ESLint ignores `android/`, `ios/`, `dist-native/`.

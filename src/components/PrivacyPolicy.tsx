@@ -27,20 +27,37 @@ export function PrivacyPolicy({ onBack, language }: PrivacyPolicyProps) {
 
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">2. 収集する情報</h2>
-                <p>本サービスでは、以下の情報を収集する場合があります：</p>
+                <p>本サービスでは、以下の情報を扱います。氏名やメールアドレスの登録は不要です。</p>
                 <ul className="list-disc list-inside mt-2 space-y-1">
-                  <li>オンライン対戦時の一時的なセッション情報</li>
-                  <li>Google AdSenseによる広告配信のためのCookie情報</li>
-                  <li>アクセス解析のための匿名化された利用統計</li>
+                  <li>
+                    通信に伴う情報：ページの表示やオンライン対戦の際に、IPアドレスなどが、
+                    配信に使うサーバー（サーバーの提供会社を含む）に送られます
+                  </li>
+                  <li>
+                    オンライン対戦の情報：部屋のID、盤面、接続した人のIPアドレスを、
+                    対戦の進行と、1か所からの大量の接続・操作や部屋の作成を防ぐために使います。
+                    対戦サーバーのメモリに置き、部屋が無くなり接続が切れると、10秒ほどで消えます
+                  </li>
+                  <li>
+                    端末に保存する情報：対戦の席に戻るための合言葉と部屋のIDを、
+                    お使いのブラウザやアプリの中に保存します。退室すると消えます。
+                    退室をサーバーに確かめられなかったとき（回線が遅い・切れた、先に画面を閉じた）は残ることがあり、
+                    12時間を過ぎると使われません
+                  </li>
+                  <li>
+                    招待リンク：アドレスに部屋のIDが入っています。リンクを開くと、
+                    このアドレスが配信に使うサーバーに送られ、ウェブ版では広告のサーバーにも送られることがあります
+                  </li>
+                  <li>広告配信のためのCookieなどの情報（ウェブ版のみ。3. をご覧ください）</li>
                 </ul>
               </section>
 
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">3. 広告について</h2>
                 <p>
-                  本サービスでは、第三者配信の広告サービス（Google AdSense）を利用しています。
-                  広告配信事業者は、ユーザーの興味に応じた広告を表示するために
-                  Cookie を使用することがあります。
+                  ウェブ版では、第三者配信の広告サービス（Google AdSense）を利用しています。
+                  Google などの広告配信事業者は、Cookie を使用して、本サービスやほかのサイトへの
+                  過去のアクセス情報に基づく広告を表示することがあります。
                 </p>
                 <p className="mt-2">
                   Google AdSenseの詳細については、
@@ -52,24 +69,33 @@ export function PrivacyPolicy({ onBack, language }: PrivacyPolicyProps) {
                   >
                     Googleの広告に関するポリシー
                   </a>
-                  をご確認ください。
+                  をご確認ください。興味に応じた広告は、
+                  <a
+                    href="https://adssettings.google.com/?hl=ja"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-400 underline"
+                  >
+                    Googleの広告設定
+                  </a>
+                  で無効にできます。
                 </p>
               </section>
 
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">4. Cookieの使用</h2>
                 <p>
-                  本サービスでは、サービスの提供および広告配信のためにCookieを使用しています。
-                  ブラウザの設定によりCookieを無効にすることができますが、
-                  一部の機能が利用できなくなる場合があります。
+                  ゲームとオンライン対戦では、Cookieを使用していません。
+                  ウェブ版の広告配信のために、Google などの広告配信事業者がCookieを使用します。
+                  ブラウザの設定でCookieを無効にしても、ゲームは遊べます。
                 </p>
               </section>
 
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">5. 第三者への提供</h2>
                 <p>
-                  本サービスは、法令に基づく場合を除き、
-                  ユーザーの個人情報を第三者に提供することはありません。
+                  広告の配信のために、3. のとおり Google などの広告配信事業者が情報を取得します。
+                  それ以外で、ユーザーの個人情報を第三者に提供することは、法令に基づく場合を除きありません。
                 </p>
               </section>
 
@@ -77,7 +103,7 @@ export function PrivacyPolicy({ onBack, language }: PrivacyPolicyProps) {
                 <h2 className="text-lg font-bold text-white mb-2">6. お問い合わせ</h2>
                 <p>
                   本プライバシーポリシーに関するお問い合わせは、
-                  本サービスの運営者までご連絡ください。
+                  メニューの「お問い合わせ」に記載のメールアドレスまでご連絡ください。
                 </p>
               </section>
 
@@ -89,7 +115,7 @@ export function PrivacyPolicy({ onBack, language }: PrivacyPolicyProps) {
                 </p>
               </section>
 
-              <p className="text-gray-500 mt-8">最終更新日: 2024年12月</p>
+              <p className="text-gray-500 mt-8">最終更新日: 2026年12月</p>
             </>
           ) : (
             <>
@@ -104,19 +130,40 @@ export function PrivacyPolicy({ onBack, language }: PrivacyPolicyProps) {
 
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">2. Information We Collect</h2>
-                <p>The Service may collect the following information:</p>
+                <p>The Service handles the following information. You do not need to register a name or email address.</p>
                 <ul className="list-disc list-inside mt-2 space-y-1">
-                  <li>Temporary session information during online matches</li>
-                  <li>Cookie information for Google AdSense advertising</li>
-                  <li>Anonymized usage statistics for analytics</li>
+                  <li>
+                    Network information: when you open a page or play online, information such as your
+                    IP address is sent to the servers we use, including their hosting providers
+                  </li>
+                  <li>
+                    Online match information: the room ID, the board, and the IP addresses of the people
+                    who connect are used to run the match and to prevent one source from opening a large
+                    number of connections or rooms or sending a large number of requests. They are kept in the
+                    game server's memory and are deleted about 10 seconds after the room is gone and the
+                    connection has ended
+                  </li>
+                  <li>
+                    Information stored on your device: a key for returning to your seat and the room ID are
+                    stored in your browser or app. They are deleted when you leave. They may remain if
+                    leaving could not be confirmed with the server (a slow or lost connection, or the page was
+                    closed first), and are not used after 12 hours
+                  </li>
+                  <li>
+                    Invite links: the address contains the room ID. When you open a link, the address is sent
+                    to the servers that deliver the page and, in the web version, may also be sent to
+                    advertising servers
+                  </li>
+                  <li>Cookies and similar information for advertising (web version only; see section 3)</li>
                 </ul>
               </section>
 
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">3. Advertising</h2>
                 <p>
-                  The Service uses third-party advertising services (Google AdSense).
-                  Advertising partners may use cookies to display ads based on user interests.
+                  The web version uses a third-party advertising service (Google AdSense).
+                  Google and other advertising providers may use cookies to show ads based on your past
+                  visits to the Service and other websites.
                 </p>
                 <p className="mt-2">
                   For more information about Google AdSense, please see{' '}
@@ -128,6 +175,15 @@ export function PrivacyPolicy({ onBack, language }: PrivacyPolicyProps) {
                   >
                     Google's Advertising Policies
                   </a>
+                  . You can turn off personalized ads in{' '}
+                  <a
+                    href="https://adssettings.google.com/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-400 underline"
+                  >
+                    Google's Ads Settings
+                  </a>
                   .
                 </p>
               </section>
@@ -135,25 +191,26 @@ export function PrivacyPolicy({ onBack, language }: PrivacyPolicyProps) {
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">4. Use of Cookies</h2>
                 <p>
-                  The Service uses cookies for service provision and advertising.
-                  You can disable cookies through your browser settings, but some features
-                  may not be available.
+                  The game and online matches do not use cookies. In the web version, Google and other
+                  advertising providers use cookies to deliver ads. You can still play if you
+                  disable cookies in your browser settings.
                 </p>
               </section>
 
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">5. Third-Party Disclosure</h2>
                 <p>
-                  The Service will not disclose user personal information to third parties
-                  except as required by law.
+                  As described in section 3, Google and other advertising providers collect information
+                  to deliver ads. Otherwise, the Service will not disclose user personal information to
+                  third parties except as required by law.
                 </p>
               </section>
 
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">6. Contact</h2>
                 <p>
-                  For inquiries regarding this Privacy Policy, please contact the
-                  Service operator.
+                  For inquiries regarding this Privacy Policy, please use the email address on the
+                  Contact page in the menu.
                 </p>
               </section>
 
@@ -165,7 +222,7 @@ export function PrivacyPolicy({ onBack, language }: PrivacyPolicyProps) {
                 </p>
               </section>
 
-              <p className="text-gray-500 mt-8">Last updated: December 2024</p>
+              <p className="text-gray-500 mt-8">Last updated: December 2026</p>
             </>
           )}
         </div>

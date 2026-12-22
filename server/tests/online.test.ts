@@ -1,0 +1,587 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { io, type Socket } from 'socket.io-client';
+import type { GameState, HexCoord } from '../../src/types';
+import { WATCH_ONLY, type ClientToServerEvents, type RoomResponse, type ServerToClientEvents } from '../../src/utils/onlineProtocol';
+import { createGameServer } from '../src/app';
+
+// 部屋の寿命・勝敗のつき方・再戦など、時間と人の出入りに関わる動き。
+// テストごとに、待ち時間を短くしたサーバーを立てる
+
+type Client = Socket<ServerToClientEvents, ClientToServerEvents>;
+type Entered = Extract<RoomResponse, { success: true }>;
+type Options = Parameters<typeof createGameServer>[0];
+
+const cleanups: (() => Promise<void> | void)[] = [];
+after(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+});
+
+async function serve(options: Partial<Options> = {}) {
+  const server = createGameServer({ allowedOrigins: [], ...options });
+  await new Promise<void>(resolve => server.httpServer.listen(0, resolve));
+  cleanups.push(() => server.close());
+  const url = `http://localhost:${(server.httpServer.address() as AddressInfo).port}`;
+
+  const open = (extraHeaders: Record<string, string> = {}): Client => {
+    const client: Client = io(url, { forceNew: true, reconnection: false, transports: ['websocket'], ackTimeout: 1500, extraHeaders });
+    cleanups.push(() => void client.disconnect());
+    return client;
+  };
+  const connect = async (extraHeaders?: Record<string, string>) => {
+    const client = open(extraHeaders);
+    await new Promise<void>((resolve, reject) => {
+      client.on('connect', resolve);
+      client.on('connect_error', reject);
+    });
+    return client;
+  };
+  const startGame = async () => {
+    const [black, white] = [await connect(), await connect()];
+    const room = await create(black);
+    const started = nextState(black);
+    const joined = await join(white, room.roomId);
+    await started;
+    return { black, white, room, joined };
+  };
+  return { open, connect, startGame };
+}
+
+const create = async (c: Client) => (await c.emitWithAck('createRoom', 'wrestle')) as Entered;
+const join = async (c: Client, id: string, token: string | null = null) =>
+  (await c.emitWithAck('joinRoom', id, token)) as Entered;
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const LATE = Symbol('late');
+const within = <T>(promise: Promise<T>, ms = 1500) => Promise.race([promise, wait(ms).then(() => LATE)]) as Promise<T>;
+const nextState = (c: Client) => within(new Promise<GameState>(resolve => c.once('gameState', s => resolve(s))));
+const closed = (c: Client) => within(new Promise<boolean>(resolve => c.once('roomClosed', () => resolve(true))));
+
+const OPENING: [string, HexCoord] = ['black-13', { q: 2, r: -1 }];
+
+test('部屋を作った人が離れている間に友達が入れて、戻った時点で対局が始まる', async () => {
+  const { connect } = await serve({ seatGraceMs: 2000 });
+  const host = await connect();
+  const room = await create(host);
+  host.disconnect();
+  await wait(50);
+
+  const friend = await connect();
+  const joined = await join(friend, room.roomId);
+  assert.equal(joined.color, 'white');
+  assert.equal(joined.gameState, null);
+  assert.equal(joined.seats.black.connected, false);
+
+  const started = nextState(friend);
+  const back = await join(await connect(), room.roomId, room.token);
+  assert.equal(back.color, 'black');
+  assert.ok(back.gameState);
+  assert.equal((await started).currentTurn, 'black');
+});
+
+test('部屋を作った人が戻らなければ部屋は閉じ、待っている友達に知らせる', async () => {
+  const { connect } = await serve({ seatGraceMs: 200 });
+  const host = await connect();
+  const room = await create(host);
+  host.disconnect();
+  await wait(50);
+  const friend = await connect();
+  await join(friend, room.roomId);
+  assert.equal(await closed(friend), true);
+  assert.deepEqual(await join(friend, room.roomId), { success: false, error: 'ROOM_NOT_FOUND' });
+});
+
+test('投了すると相手の勝ちになる', async () => {
+  const { startGame } = await serve();
+  const { black, white } = await startGame();
+  const both = Promise.all([nextState(black), nextState(white)]);
+  assert.deepEqual(await black.emitWithAck('resign'), { success: true });
+  for (const state of await both) {
+    assert.equal(state.winner, 'white');
+    assert.equal(state.endReason, 'resign');
+  }
+  assert.deepEqual(await white.emitWithAck('resign'), { success: false });
+});
+
+test('対局中に退室すると相手の勝ちになり、空いた席には誰も座れない', async () => {
+  const { connect, startGame } = await serve();
+  const { black, white, room } = await startGame();
+  const watcher = await connect();
+  await join(watcher, room.roomId);
+
+  const result = nextState(white);
+  assert.deepEqual(await black.emitWithAck('leaveRoom'), { success: true });
+  assert.equal((await result).winner, 'white');
+  assert.equal((await result).endReason, 'left');
+
+  assert.equal((await join(await connect(), room.roomId)).color, 'spectator');
+  assert.equal((await join(watcher, room.roomId)).color, 'spectator');
+  assert.equal((await join(black, room.roomId, room.token)).color, 'spectator');
+  assert.deepEqual(await white.emitWithAck('resetGame'), { success: false });
+});
+
+test('時間内に指さないと負けになる。つながっていても、切断していても同じ', async () => {
+  const { startGame } = await serve({ firstTurnMs: 200, turnMs: 200 });
+  for (const online of [true, false]) {
+    const { black, white } = await startGame();
+    const result = nextState(white);
+    if (!online) black.disconnect();
+    assert.equal((await result).winner, 'white');
+    assert.equal((await result).endReason, 'timeout');
+  }
+});
+
+test('最初の1手だけ待ち時間が長く、残り時間が届く', async () => {
+  const { startGame } = await serve({ firstTurnMs: 5000, turnMs: 200 });
+  const { black, white, joined } = await startGame();
+  assert.ok(joined.turnLeftMs! > 4000 && joined.turnLeftMs! <= 5000);
+  await wait(300);
+  const left = within(new Promise<number | null>(resolve => white.once('gameState', (_, ms) => resolve(ms))));
+  assert.deepEqual(await black.emitWithAck('move', ...OPENING), { success: true });
+  const ms = await left;
+  assert.ok(typeof ms === 'number' && ms > 0 && ms <= 200);
+  assert.equal((await nextState(black)).winner, 'black');
+});
+
+test('切断中に決着しても、戻って結果を見られる', async () => {
+  const { connect, startGame } = await serve({ seatGraceMs: 400, firstTurnMs: 300 });
+  const { black, white, room } = await startGame();
+  const result = nextState(white);
+  black.disconnect();
+  await result;
+  await wait(250);
+  const back = await join(await connect(), room.roomId, room.token);
+  assert.equal(back.color, 'black');
+  assert.equal(back.gameState?.winner, 'white');
+});
+
+test('決着後に両者とも戻らなければ部屋は消え、観戦者に知らせる', async () => {
+  const { connect, startGame } = await serve({ seatGraceMs: 200, firstTurnMs: 200 });
+  const { black, white, room } = await startGame();
+  const watcher = await connect();
+  await join(watcher, room.roomId);
+  const end = closed(watcher);
+  black.disconnect();
+  white.disconnect();
+  assert.equal(await end, true);
+});
+
+test('再戦は両者がそろって始まり、先手が入れ替わる', async () => {
+  const { connect, startGame } = await serve();
+  const { black, white, room } = await startGame();
+  await black.emitWithAck('resign');
+  const watcher = await connect();
+  await join(watcher, room.roomId);
+  assert.deepEqual(await watcher.emitWithAck('resetGame'), { success: false });
+
+  const offered = within(new Promise<string>(resolve => white.once('rematchOffered', resolve)));
+  assert.deepEqual(await black.emitWithAck('resetGame'), { success: true });
+  assert.equal(await offered, 'black');
+  assert.equal((await join(watcher, room.roomId)).gameState?.winner, 'white');
+
+  const started = nextState(black);
+  assert.deepEqual(await white.emitWithAck('resetGame'), { success: true });
+  assert.equal((await started).winner, null);
+  assert.equal((await started).currentTurn, 'white');
+  assert.deepEqual(await black.emitWithAck('move', ...OPENING), { success: false });
+});
+
+test('再戦では、最初の1手も普段と同じ持ち時間になる', async () => {
+  const { startGame } = await serve({ firstTurnMs: 5000, turnMs: 1000 });
+  const { black, white } = await startGame();
+  await black.emitWithAck('resign');
+  await black.emitWithAck('resetGame');
+  const left = within(new Promise<number | null>(resolve => black.once('gameState', (_, ms) => resolve(ms))));
+  await white.emitWithAck('resetGame');
+  const ms = await left;
+  assert.ok(typeof ms === 'number' && ms > 0 && ms <= 1000);
+});
+
+test('再戦を申し込んだ人が切断したら、申し込みは取り消される', async () => {
+  const { startGame } = await serve();
+  const { black, white } = await startGame();
+  await white.emitWithAck('resign');
+  await black.emitWithAck('resetGame');
+  black.disconnect();
+  await wait(50);
+  let restarted = false;
+  white.on('gameState', () => { restarted = true; });
+  await white.emitWithAck('resetGame');
+  await wait(50);
+  assert.equal(restarted, false);
+});
+
+test('誰かが入室しても、ほかの人に盤面を送り直さない', async () => {
+  const { connect, startGame } = await serve();
+  const { black, room } = await startGame();
+  await black.emitWithAck('move', ...OPENING);
+  await wait(50);
+  let sent = 0;
+  black.on('gameState', () => { sent++; });
+  const watcher = await connect();
+  assert.equal((await join(watcher, room.roomId)).gameState?.currentTurn, 'white');
+  await join(watcher, room.roomId);
+  await wait(50);
+  assert.equal(sent, 0);
+});
+
+test('始まった対局の空いた席には、白の席でも、合言葉を持たない人は座れない', async () => {
+  const { connect, startGame } = await serve();
+  for (const leave of [(c: Client) => c.disconnect(), (c: Client) => c.emitWithAck('leaveRoom')]) {
+    const { white, room, joined } = await startGame();
+    await leave(white);
+    await wait(50);
+    assert.equal((await join(await connect(), room.roomId)).color, 'spectator');
+    assert.equal((await join(await connect(), room.roomId, joined.token)).color, white.connected ? 'spectator' : 'white');
+  }
+});
+
+test('観戦者には両方の席の様子が届き、人数には上限がある', async () => {
+  const { connect, startGame } = await serve();
+  const { black, room } = await startGame();
+  const watchers = await Promise.all(Array.from({ length: 20 }, () => connect()));
+  for (const watcher of watchers) assert.equal((await join(watcher, room.roomId)).color, 'spectator');
+  assert.deepEqual(await join(await connect(), room.roomId), { success: false, error: 'ROOM_FULL' });
+
+  const status = within(new Promise<unknown>(resolve => watchers[0].once('playerStatus', resolve)));
+  black.disconnect();
+  assert.deepEqual(await status, { color: 'black', connected: false, left: false });
+});
+
+test('同じ席を別の画面で開くと、古い画面の接続は切れる', async () => {
+  const { connect, startGame } = await serve();
+  const { black, room } = await startGame();
+  const reason = within(new Promise<string>(resolve => black.once('disconnect', resolve)));
+  const second = await connect();
+  assert.equal((await join(second, room.roomId, room.token)).color, 'black');
+  assert.equal(await reason, 'io server disconnect');
+  assert.deepEqual(await second.emitWithAck('move', ...OPENING), { success: true });
+});
+
+test('1つの接続元が同時に持てる部屋の数には上限がある', async () => {
+  const { connect } = await serve({ roomsPerClient: 2 });
+  for (let i = 0; i < 2; i++) assert.equal((await create(await connect())).success, true);
+  assert.deepEqual(await create(await connect()), { success: false, error: 'TOO_MANY_ROOMS' });
+});
+
+test('接続元をヘッダーで見分ける設定では、値ごとに数え、値が無い人は別にまとめる', async () => {
+  const { connect } = await serve({ roomsPerClient: 1, clientIpHeader: 'X-Test-Ip' });
+  const from = async (ip?: string) => (await create(await connect(ip ? { 'x-test-ip': ip } : {}))).success;
+  assert.equal(await from('203.0.113.1'), true);
+  assert.equal(await from('203.0.113.1'), false);
+  assert.equal(await from('203.0.113.2'), true);
+  assert.equal(await from('2001:db8:1:2::1'), true);
+  assert.equal(await from('2001:db8:1:2:ffff::9'), false);
+  assert.equal(await from('2001:db8:1:3::1'), true);
+  assert.equal(await from(), true);
+  assert.equal(await from(), true);
+});
+
+test('接続元が分からない人たちにも、部屋の数の上限がある', async () => {
+  const { connect } = await serve({ roomsForUnknown: 2, clientIpHeader: 'X-Test-Ip' });
+  const from = async (ip?: string) => create(await connect(ip ? { 'x-test-ip': ip } : {}));
+  for (const ip of [undefined, 'not-an-address']) assert.equal((await from(ip)).success, true);
+  assert.deepEqual(await from('203.0.113.1, 203.0.113.2'), { success: false, error: 'TOO_MANY_ROOMS' });
+  assert.equal((await from('203.0.113.1')).success, true);
+});
+
+test('部屋の数が上限に達しても、待機中と対局中の部屋は、誰もつながっていなくても閉じない', async () => {
+  for (const [limit, error] of [[{ roomsPerClient: 2 }, 'TOO_MANY_ROOMS'], [{ maxRooms: 2 }, 'SERVER_BUSY']] as const) {
+    const { connect, startGame } = await serve(limit);
+    const match = await startGame();
+    match.black.disconnect();
+    match.white.disconnect();
+    const host = await connect();
+    const waiting = await create(host);
+    host.disconnect();
+    await wait(50);
+    assert.deepEqual(await create(await connect()), { success: false, error });
+    assert.equal((await join(await connect(), waiting.roomId, waiting.token)).color, 'black');
+    assert.equal((await join(await connect(), match.room.roomId, match.room.token)).color, 'black');
+  }
+});
+
+test('部屋の数が上限に達したら、決着して誰もいない部屋を、古い順に閉じて空ける', async () => {
+  for (const limit of [{ roomsPerClient: 3 }, { maxRooms: 3 }]) {
+    const { connect, startGame } = await serve(limit);
+    const host = await connect();
+    const waiting = await create(host);
+    host.disconnect();
+    const matches = [await startGame(), await startGame()];
+    for (const { black } of matches) await black.emitWithAck('resign');
+    // 2局目を先に離れる
+    for (const { black, white } of [matches[1], matches[0]]) {
+      black.disconnect();
+      white.disconnect();
+      await wait(30);
+    }
+    const back = async ({ roomId, token }: Entered) => (await join(await connect(), roomId, token)).success;
+    assert.equal((await create(await connect())).success, true);
+    assert.equal(await back(matches[1].room), false);
+    assert.equal(await back(matches[0].room), true);
+    assert.equal(await back(waiting), true);
+    // 人がいる部屋は、決着していても閉じない
+    assert.equal((await create(await connect())).success, false);
+  }
+});
+
+test('部屋の数が上限に達しても、観戦者が残っている部屋は、決着していても閉じない', async () => {
+  const { connect, startGame } = await serve({ maxRooms: 1 });
+  const { black, white, room } = await startGame();
+  const watcher = await connect();
+  assert.equal((await join(watcher, room.roomId)).color, 'spectator');
+  await black.emitWithAck('resign');
+  black.disconnect();
+  white.disconnect();
+  await wait(50);
+  assert.deepEqual(await create(await connect()), { success: false, error: 'SERVER_BUSY' });
+  watcher.disconnect();
+  await wait(50);
+  assert.equal((await create(await connect())).success, true);
+});
+
+test('設定しなければ、部屋は全体で2,000まで作れる', async () => {
+  const { connect } = await serve({ clientIpHeader: 'X-Test-Ip' });
+  // 接続元ごとの上限（20）に掛からないよう、接続元を分ける
+  const createFrom = async (i: number) => {
+    const host = await connect({ 'x-test-ip': `10.0.${Math.floor(i / 20)}.1` });
+    const room = await create(host);
+    host.disconnect();
+    return room.success;
+  };
+  for (let i = 0; i < 2000; i += 100) {
+    const made = await Promise.all(Array.from({ length: 100 }, (_, n) => createFrom(i + n)));
+    assert.ok(made.every(Boolean), `${i} 件目から`);
+  }
+  assert.deepEqual(await create(await connect({ 'x-test-ip': '10.1.0.1' })), { success: false, error: 'SERVER_BUSY' });
+});
+
+test('部屋を作った人が退室したら、その部屋は残った人の数に入る', async () => {
+  const { connect } = await serve({ roomsPerClient: 1, clientIpHeader: 'X-Test-Ip' });
+  const [a, b] = [{ 'x-test-ip': '203.0.113.1' }, { 'x-test-ip': '203.0.113.2' }];
+  const host = await connect(a);
+  const room = await create(host);
+  const friend = await connect(b);
+  await join(friend, room.roomId);
+  await host.emitWithAck('leaveRoom');
+  assert.equal((await create(await connect(a))).success, true);
+  assert.deepEqual(await create(await connect(b)), { success: false, error: 'TOO_MANY_ROOMS' });
+});
+
+test('操作を送り続ける接続は切れる。部屋にいる人の退室は、制限を超えていても通る', async () => {
+  const { connect, startGame } = await serve();
+  const { black, white } = await startGame();
+  const result = nextState(white);
+  for (let i = 0; i < 100; i++) black.emit('resetGame', () => {});
+  assert.deepEqual(await black.emitWithAck('leaveRoom'), { success: true });
+  assert.equal((await result).endReason, 'left');
+
+  const flood = await connect();
+  const reason = within(new Promise<string>(resolve => flood.once('disconnect', resolve)));
+  let answers = 0;
+  // 切断されると、返事の無かった分にはエラーが渡る。サーバーの返事だけを数える
+  for (let i = 0; i < 1000; i++) flood.timeout(1500).emit('leaveRoom', (err) => { if (!err) answers++; });
+  assert.notEqual(await reason, LATE);
+  assert.ok(answers <= 60);
+});
+
+test('同じ接続元からの操作と接続の数には、合計の上限がある', async () => {
+  const { connect, open } = await serve();
+  let answers = 0;
+  const clients = await Promise.all(Array.from({ length: 15 }, () => connect()));
+  for (const client of clients) {
+    for (let i = 0; i < 60; i++) client.emit('joinRoom', 'AAAAAA', null, () => { answers++; });
+  }
+  await wait(300);
+  assert.equal(answers, 600);
+  // 部屋の作成も、入室と同じ合計に数える
+  await assert.rejects((await connect()).emitWithAck('createRoom', 'wrestle'));
+
+  await Promise.all(Array.from({ length: 184 }, () => connect()));
+  const extra = open();
+  assert.equal(await within(new Promise(resolve => {
+    extra.once('connect', () => resolve('connected'));
+    extra.once('connect_error', () => resolve('refused'));
+  })), 'refused');
+  clients[0].disconnect();
+  await wait(50);
+  assert.ok((await connect()).connected);
+});
+
+test('接続元が分からない人たちの操作の合計は、10倍まで受け付ける', async () => {
+  const { connect } = await serve({ clientIpHeader: 'X-Test-Ip', rateWindowMs: 60_000 });
+  const clients = await Promise.all(Array.from({ length: 101 }, () => connect()));
+  let answers = 0;
+  for (const client of clients) {
+    for (let i = 0; i < 60; i++) client.emit('joinRoom', 'AAAAAA', null, () => { answers++; });
+  }
+  for (let i = 0; i < 50 && answers < 6000; i++) await wait(100);
+  await wait(300);
+  assert.equal(answers, 6000);
+});
+
+test('開始前に友達が別のブラウザで入り直しても、対局者になれる', async () => {
+  const { connect } = await serve();
+  const host = await connect();
+  const room = await create(host);
+  host.disconnect();
+  await wait(50);
+  const friend = await connect();
+  await join(friend, room.roomId);
+  friend.disconnect();
+  await wait(50);
+  assert.equal((await join(await connect(), room.roomId)).color, 'white');
+  assert.ok((await join(await connect(), room.roomId, room.token)).gameState);
+});
+
+test('開始前に席が空いたら、待っている観戦者が入り直して座れる', async () => {
+  const { connect } = await serve();
+  const host = await connect();
+  const room = await create(host);
+  host.disconnect();
+  await wait(50);
+  const [first, second] = [await connect(), await connect()];
+  await join(first, room.roomId);
+  assert.equal((await join(second, room.roomId)).color, 'spectator');
+  first.disconnect();
+  await wait(50);
+  assert.equal((await join(second, room.roomId, WATCH_ONLY)).color, 'spectator');
+  assert.equal((await join(second, room.roomId)).color, 'white');
+
+  const back = await connect();
+  assert.ok((await join(back, room.roomId, room.token)).gameState);
+  assert.deepEqual(await back.emitWithAck('move', ...OPENING), { success: true });
+  // 席に着いた人は、観戦の人数に入らない
+  for (let i = 0; i < 20; i++) assert.equal((await join(await connect(), room.roomId)).success, true);
+  const result = nextState(back);
+  await second.emitWithAck('leaveRoom');
+  assert.equal((await result).endReason, 'left');
+});
+
+test('観戦のままでつなぎ直した人は、席が空いていても座らない', async () => {
+  const { connect } = await serve();
+  const room = await create(await connect());
+  const watcher = await connect();
+  assert.equal((await join(watcher, room.roomId, WATCH_ONLY)).color, 'spectator');
+  assert.equal((await join(await connect(), room.roomId)).color, 'white');
+});
+
+test('端末が作った合言葉で入ると、返事が届かなくても同じ席に戻れる', async () => {
+  const { connect } = await serve();
+  const room = await create(await connect());
+  const token = '0123456789abcdef0123456789abcdef';
+  const friend = await connect();
+  friend.emit('joinRoom', room.roomId, token, () => {});
+  await wait(50);
+  friend.disconnect();
+  const back = await join(await connect(), room.roomId, token);
+  assert.equal(back.color, 'white');
+  assert.equal(back.token, token);
+  assert.ok(back.gameState);
+});
+
+test('合言葉の形が合わなければ、サーバーが作る', async () => {
+  const { connect } = await serve();
+  for (const token of ['abc', 'A'.repeat(32), '0'.repeat(33), '']) {
+    const room = await create(await connect());
+    const joined = await join(await connect(), room.roomId, token);
+    assert.equal(joined.color, 'white');
+    assert.notEqual(joined.token, token);
+    assert.ok(joined.token!.length >= 32);
+  }
+});
+
+test('同じ接続元の人が入室を送り続けても、対局と、席に戻ることは止まらない', async () => {
+  const { connect, startGame } = await serve();
+  const { black, white, room } = await startGame();
+  const others = await Promise.all(Array.from({ length: 11 }, () => connect()));
+  for (const other of others) for (let i = 0; i < 60; i++) other.emit('joinRoom', 'AAAAAA', null, () => {});
+  await wait(300);
+  const visitor = (await connect()).timeout(500);
+  await assert.rejects(visitor.emitWithAck('joinRoom', 'AAAAAA', null));
+
+  assert.deepEqual(await black.emitWithAck('move', ...OPENING), { success: true });
+  black.disconnect();
+  assert.equal((await join(await connect(), room.roomId, room.token)).color, 'black');
+  assert.deepEqual(await white.emitWithAck('resign'), { success: true });
+});
+
+test('操作の回数は区切りごとに戻り、つなぎ直しても戻らない', async () => {
+  const { connect } = await serve({ rateWindowMs: 2500 });
+  let answers = 0;
+  for (let i = 0; i < 11; i++) {
+    const client = await connect();
+    // 切断されると、返事の無かった分にはエラーが渡る。サーバーの返事だけを数える
+    for (let n = 0; n < 60; n++) client.timeout(1500).emit('joinRoom', 'AAAAAA', null, (err) => { if (!err) answers++; });
+    await wait(20);
+    client.disconnect();
+  }
+  assert.equal(answers, 600);
+  await wait(2500);
+  assert.deepEqual(await join(await connect(), 'AAAAAA'), { success: false, error: 'ROOM_NOT_FOUND' });
+});
+
+test('1つの回線の操作は、10秒に600回までは切らない', async () => {
+  const { connect } = await serve();
+  const client = await connect();
+  for (let i = 0; i < 600; i++) client.emit('leaveRoom', () => {});
+  await wait(200);
+  assert.equal(client.connected, true);
+  client.emit('leaveRoom', () => {});
+  await wait(200);
+  assert.equal(client.connected, false);
+});
+
+test('既定では、1つの接続元は20部屋、分からない人たちは合わせて200部屋まで持てる', async () => {
+  const { connect } = await serve({ clientIpHeader: 'X-Test-Ip' });
+  const one = { 'x-test-ip': '203.0.113.1' };
+  for (let i = 0; i < 20; i++) assert.equal((await create(await connect(one))).success, true);
+  assert.deepEqual(await create(await connect(one)), { success: false, error: 'TOO_MANY_ROOMS' });
+
+  // 分からない人は大勢いることがあるので、同時につながる数の上限も広げている
+  const unknown = await Promise.all(Array.from({ length: 201 }, () => connect()));
+  const made = await Promise.all(unknown.map(create));
+  assert.equal(made.filter(res => res.success).length, 200);
+});
+
+test('部屋は、席に着いた時点の接続元の数に入り続ける', async () => {
+  const { connect } = await serve({ roomsPerClient: 1, clientIpHeader: 'X-Test-Ip' });
+  const [home, mobile] = [{ 'x-test-ip': '203.0.113.1' }, { 'x-test-ip': '203.0.113.2' }];
+  const host = await connect(home);
+  const room = await create(host);
+  host.disconnect();
+  assert.equal((await join(await connect(mobile), room.roomId, room.token)).color, 'black');
+  assert.deepEqual(await create(await connect(home)), { success: false, error: 'TOO_MANY_ROOMS' });
+  assert.equal((await create(await connect(mobile))).success, true);
+});
+
+test('相手の退室で部屋を引き継いで上限を超えた人は、上限に収まるまで作れない', async () => {
+  const { connect } = await serve({ roomsPerClient: 2, clientIpHeader: 'X-Test-Ip' });
+  const guests: Client[] = [];
+  for (let i = 0; i < 3; i++) {
+    const host = await connect({ 'x-test-ip': `203.0.113.${i + 10}` });
+    const room = await create(host);
+    guests.push(await connect({ 'x-test-ip': '203.0.113.1' }));
+    await join(guests[i], room.roomId);
+    await host.emitWithAck('leaveRoom');
+  }
+  const make = async () => (await create(await connect({ 'x-test-ip': '203.0.113.1' }))).success;
+  guests[0].disconnect();
+  await wait(50);
+  assert.equal(await make(), false);
+  guests[1].disconnect();
+  await wait(50);
+  assert.equal(await make(), true);
+});
+
+test('許可したサイトの画面だけが接続できる', async () => {
+  const { open, connect } = await serve({ allowedOrigins: ['https://example.com', 'capacitor://localhost'] });
+  for (const origin of ['https://example.com', 'capacitor://localhost']) assert.ok((await connect({ origin })).connected);
+  for (const headers of [{ origin: 'https://other.example' }, undefined]) {
+    const client = open(headers);
+    assert.equal(await within(new Promise(resolve => {
+      client.once('connect', () => resolve('connected'));
+      client.once('connect_error', () => resolve('refused'));
+    })), 'refused');
+  }
+});

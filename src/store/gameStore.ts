@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { GameState, Piece, HexCoord, GameMode, PlayMode, Difficulty } from '../types';
 import { coordEquals, addCoords } from '../utils/hexUtils';
-import { getPushMoveCoords } from '../utils/pushUtils';
+import { getSelectableMoves } from '../utils/pushUtils';
 import { applyMove, createInitialGameState, createInitialPieces } from '../utils/gameRules';
 import { getBestMove } from '../utils/aiUtils';
 
@@ -59,7 +59,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const state = get();
     if (state.winner || state.currentTurn !== 'white') return;
 
-    const move = getBestMove(state.pieces, 'white', state.difficulty, state.gameMode);
+    const move = getBestMove(state.pieces, 'white', state.difficulty, state.gameMode, state.movesSincePushOut);
     const piece = move && state.pieces.find(p => p.id === move.pieceId);
     if (!move || !piece) return;
 
@@ -98,9 +98,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   startCpuGame: (difficulty: Difficulty) => {
+    const { gameMode } = get();
     set({
       ...initialState,
-      pieces: createInitialPieces(),
+      pieces: createInitialPieces(gameMode),
+      gameMode,
       playMode: 'cpu',
       difficulty,
     });
@@ -123,6 +125,6 @@ export const useGameStore = create<GameStore>((set, get) => ({
     const selectedPiece = pieces.find(p => p.id === selectedPieceIds[0]);
     if (!selectedPiece) return [];
 
-    return getPushMoveCoords(selectedPiece, pieces);
+    return getSelectableMoves(selectedPiece, pieces);
   },
 }));

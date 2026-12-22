@@ -7,6 +7,7 @@ interface HexBoardProps {
   pieces: Piece[];
   selectedPieceIds: string[];
   highlightedCells: HexCoord[];
+  lastMoved: HexCoord[];
   onCellClick: (coord: HexCoord) => void;
 }
 
@@ -16,6 +17,7 @@ export function HexBoard({
   pieces,
   selectedPieceIds,
   highlightedCells,
+  lastMoved,
   onCellClick,
 }: HexBoardProps) {
   // ボードのセルを生成
@@ -38,6 +40,9 @@ export function HexBoard({
     }
     return set;
   }, [highlightedCells]);
+
+  // 直前の手で動いたマスのセット
+  const lastMovedSet = useMemo(() => new Set(lastMoved.map(coordToKey)), [lastMoved]);
 
   // 選択されたピースIDのセット
   const selectedSet = useMemo(() => new Set(selectedPieceIds), [selectedPieceIds]);
@@ -99,6 +104,7 @@ export function HexBoard({
             piece={piece}
             isSelected={isSelected}
             isHighlighted={isHighlighted}
+            isLastMoved={lastMovedSet.has(key)}
             onClick={() => onCellClick(coord)}
           />
         );

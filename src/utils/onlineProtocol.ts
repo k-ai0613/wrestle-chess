@@ -4,30 +4,47 @@ import type { GameMode, GameState, HexCoord, PieceColor } from '../types';
 
 export type OnlineColor = PieceColor | 'spectator';
 
+// joinRoom の token に渡すと、席が空いていても観戦のまま入る（観戦者のつなぎ直し）
+export const WATCH_ONLY = 'watch';
+
+// 席の様子。left は退室したか、戻らないまま席が空いたことを表す（もう戻らない）
+export interface SeatStatus {
+  connected: boolean;
+  left: boolean;
+}
+
 export type RoomResponse =
   | {
       success: true;
       roomId: string;
       color: OnlineColor;
       token: string | null; // 同じ席に戻るための合言葉。観戦者には渡さない
-      gameState: GameState | null; // 相手を待っている間は null
-      opponentConnected: boolean;
+      gameState: GameState | null; // 対局が始まるまでは null
+      turnLeftMs: number | null; // 手番の残り時間。対局中でなければ null
+      seats: Record<PieceColor, SeatStatus>;
+      rematch: PieceColor[]; // 再戦を申し込んでいる人
     }
   | { success: false; error: OnlineErrorCode };
 
 export type ActionResponse = { success: boolean };
 
-export type OnlineErrorCode = 'ROOM_NOT_FOUND' | 'INVALID_REQUEST' | 'SERVER_BUSY';
+export type OnlineErrorCode =
+  | 'ROOM_NOT_FOUND' | 'ROOM_FULL' | 'TOO_MANY_ROOMS' | 'INVALID_REQUEST' | 'SERVER_BUSY';
 
 export interface ClientToServerEvents {
   createRoom: (gameMode: GameMode, callback: (res: RoomResponse) => void) => void;
+  // token: 席の合言葉。初めて入るときは、端末が作った合言葉（16進32桁）を渡すと、その合言葉の席になる。
+  // null ならサーバーが作る
   joinRoom: (roomId: string, token: string | null, callback: (res: RoomResponse) => void) => void;
-  leaveRoom: () => void;
+  leaveRoom: (callback?: (res: ActionResponse) => void) => void; // 対局中なら負けになる
   move: (pieceId: string, to: HexCoord, callback: (res: ActionResponse) => void) => void;
-  resetGame: (callback: (res: ActionResponse) => void) => void;
+  resign: (callback: (res: ActionResponse) => void) => void;
+  resetGame: (callback: (res: ActionResponse) => void) => void; // 再戦の申し込み。両者がそろうと始まる
 }
 
 export interface ServerToClientEvents {
-  gameState: (state: GameState) => void;
-  playerStatus: (status: { color: PieceColor; connected: boolean }) => void;
+  gameState: (state: GameState, turnLeftMs: number | null) => void;
+  playerStatus: (status: SeatStatus & { color: PieceColor }) => void;
+  rematchOffered: (color: PieceColor) => void;
+  roomClosed: () => void;
 }

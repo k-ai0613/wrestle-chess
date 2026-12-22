@@ -1,4 +1,5 @@
 import { AdBanner } from './AdBanner';
+import { isOnlineAvailable } from '../services/socket';
 
 interface AboutProps {
   onBack: () => void;
@@ -63,17 +64,19 @@ export function About({ onBack, language }: AboutProps) {
                     <span className="font-bold text-white">CPU対戦</span> -
                     4段階の難易度から選べるAIと対戦
                   </li>
-                  <li>
-                    <span className="font-bold text-white">オンライン対戦</span> -
-                    友達とリアルタイムで対戦
-                  </li>
+                  {isOnlineAvailable && (
+                    <li>
+                      <span className="font-bold text-white">オンライン対戦</span> -
+                      友達とリアルタイムで対戦
+                    </li>
+                  )}
                 </ul>
               </section>
 
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">運営情報</h2>
                 <p>
-                  本サービスは個人が運営する無料のウェブゲームです。
+                  本サービスは無料で遊べるゲームです。
                   ご意見・ご要望は「お問い合わせ」ページよりお寄せください。
                 </p>
               </section>
@@ -126,17 +129,19 @@ export function About({ onBack, language }: AboutProps) {
                     <span className="font-bold text-white">vs CPU</span> -
                     Play against AI with 4 difficulty levels
                   </li>
-                  <li>
-                    <span className="font-bold text-white">Online Play</span> -
-                    Real-time matches with friends
-                  </li>
+                  {isOnlineAvailable && (
+                    <li>
+                      <span className="font-bold text-white">Online Play</span> -
+                      Real-time matches with friends
+                    </li>
+                  )}
                 </ul>
               </section>
 
               <section>
                 <h2 className="text-lg font-bold text-white mb-2">About Us</h2>
                 <p>
-                  This is a free web game operated by an individual.
+                  This game is free to play.
                   For feedback or suggestions, please visit the Contact page.
                 </p>
               </section>

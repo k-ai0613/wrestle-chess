@@ -42,10 +42,11 @@ npx cap open android        # Android Studio が開く → ▶ で実行
 
 - **AdSense を読み込まない・表示しない。** AdSense はアプリへの組み込みがポリシーで認められていません（アプリの広告は AdMob）。
   除去は `vite.config.ts` の `nativeIndexHtml`（`--mode native` のときだけ動作）と、`AdBanner` の `Capacitor.isNativePlatform()` 判定で行います。
-  Web 版の `index.html` は変えていません（AdSense の審査・検証に影響させないため）。
-- **Android の戻るボタン**: メニュー以外ではメニューへ戻り、メニューではアプリを終了します（`App.tsx`）。
+  Web 版の `index.html` の AdSense タグは変えていません（AdSense の審査・検証に影響させないため）。
+- **Android の戻るボタン**: メニュー以外ではメニューへ戻り（対局中は確認を出します）、メニューではアプリを終了します（`App.tsx`）。
 - **ノッチ・ジェスチャーバーを避ける余白**（`index.css` の safe-area）。Web 版では余白 0 なので見た目は変わりません。
   Android の余白の値は Capacitor 8 の SystemBars（コアプラグイン）が `--safe-area-inset-*` として渡します。
+- **招待リンクは Web 版だけ。** アプリの中のアドレスはほかの端末から開けないため、アプリではルームIDを共有します。
 - **ステータスバーの文字は常に明るい色**（`main.tsx`。アプリが暗い配色のため、端末が明るいテーマでも読めるように）。iOS 側の見え方は未確認です。
 
 ## 公開前に必要なこと（未対応）
@@ -54,7 +55,7 @@ npx cap open android        # Android Studio が開く → ▶ で実行
 - [ ] オンライン対戦サーバー（`server/`、`render.yaml`）を **HTTPS / WSS** で公開する（モバイルの WebView は http のサーバーに接続できません）
 - [ ] アイコン・スプラッシュ画像の作成（現状は Capacitor の既定画像。`@capacitor/assets` で生成できます）
 - [ ] 署名: Android は keystore、iOS は証明書と Provisioning Profile（**keystore はコミットしない**）
-- [ ] プライバシーポリシーの更新（アプリ版・広告なしの記載）と、ストアのデータ収集申告
+- [ ] プライバシーポリシーの更新（運営者名の記載）と、ストアのデータ収集申告
 - [x] 依存パッケージの脆弱性対応（`npm audit --omit=dev` で0件）
 - [ ] バージョン番号の管理（Android: `android/app/build.gradle` の `versionCode` / `versionName`、iOS: Xcode の Version / Build）
 - [ ] iOS は未検証です（Windows でプロジェクト生成までしか行っていません）。Mac で `npm run cap:ios` から確認してください

@@ -1,7 +1,7 @@
 import type { Piece, PieceColor, HexCoord, Difficulty, GameMode } from '../types';
 import { HEX_DIRECTIONS } from '../types';
 import { generateBoardCells, hexDistance } from './hexUtils';
-import { PUSH_OUT_TO_WIN } from './gameRules';
+import { NO_PUSH_OUT_LIMIT, PUSH_OUT_TO_WIN } from './gameRules';
 
 // CPU の思考（アルファベータ探索）。
 // スマホでも固まらないよう、盤面を1次元配列で持ち、制限時間内で読めた深さまでの最善手を返す。
@@ -14,6 +14,7 @@ const WIDTH = 11; // 半径4の盤 + 外周1マス
 const OFF = 9;
 const PIECES_PER_SIDE = 14;
 const WIN = 100000;
+const DRAW = 0;
 const TIME_LIMIT_MS = 700;
 
 const toIndex = (c: HexCoord) => (c.r + 5) * WIDTH + c.q + 5;
@@ -111,7 +112,8 @@ class TimeUp extends Error {}
 
 function search(
   board: Board, side: Side, depth: number, alpha: number, beta: number,
-  gameMode: GameMode, deadline: number
+  gameMode: GameMode, deadline: number,
+  quiet: number // 押し出しが無いまま続いた手数
 ): number {
   const other = -side as Side;
   // 直前に動かしたのは相手（other）
@@ -123,17 +125,20 @@ function search(
     for (const i of CELL_INDEXES) if (board[i] === side) mine++;
     if (mine <= PIECES_PER_SIDE - PUSH_OUT_TO_WIN) return -WIN - depth;
   }
+  if (quiet >= NO_PUSH_OUT_LIMIT) return DRAW;
   if (depth === 0) return evaluate(board, side, gameMode);
   if (performance.now() > deadline) throw new TimeUp();
 
   let best = -Infinity;
   for (const move of generateMoves(board, side)) {
-    const score = -search(play(board, move), other, depth - 1, -beta, -alpha, gameMode, deadline);
+    const score = -search(
+      play(board, move), other, depth - 1, -beta, -alpha, gameMode, deadline, move.pushesOut ? 0 : quiet + 1
+    );
     if (score > best) best = score;
     if (score > alpha) alpha = score;
     if (alpha >= beta) break;
   }
-  return best === -Infinity ? evaluate(board, side, gameMode) : best;
+  return best === -Infinity ? DRAW : best; // 動かせるコマが無ければ引き分け
 }
 
 const DEPTH: Record<Difficulty, number> = { easy: 1, normal: 2, hard: 3, expert: 4 };
@@ -151,7 +156,8 @@ export function getBestMove(
   pieces: Piece[],
   color: PieceColor,
   difficulty: Difficulty,
-  gameMode: GameMode = 'wrestle'
+  gameMode: GameMode = 'wrestle',
+  movesSincePushOut = 0
 ): { pieceId: string; direction: HexCoord } | null {
   const board = EMPTY_BOARD.slice();
   for (const p of pieces) board[toIndex(p.position)] = p.color === color ? 1 : -1;
@@ -175,7 +181,8 @@ export function getBestMove(
       let best = -Infinity;
       for (const move of ordered) {
         // 同点の手も正しく数えるため、窓を1だけ広げて読む
-        const score = -search(play(board, move), -1, depth - 1, -Infinity, -(best - 1), gameMode, deadline);
+        const quiet = move.pushesOut ? 0 : movesSincePushOut + 1;
+        const score = -search(play(board, move), -1, depth - 1, -Infinity, -(best - 1), gameMode, deadline, quiet);
         scored.push({ move, score });
         if (score > best) best = score;
       }
