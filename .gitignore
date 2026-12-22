@@ -26,3 +26,9 @@ dist-ssr
 
 .vercel
 .env*.local
+
+# テストの出力
+dist-e2e
+coverage
+test-results
+playwright-report

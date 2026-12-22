@@ -7,8 +7,8 @@ import { NO_PUSH_OUT_LIMIT, PUSH_OUT_TO_WIN } from './gameRules';
 // スマホでも固まらないよう、盤面を1次元配列で持ち、制限時間内で読めた深さまでの最善手を返す。
 // 着手のルールは pushUtils の checkLinePush と同じ（server/tests/rules.test.ts で確認している）。
 
-type Side = 1 | -1;
-type Board = Int8Array; // 0: 空き / 1: 自分 / -1: 相手 / OFF: 盤外
+export type Side = 1 | -1;
+export type Board = Int8Array; // 0: 空き / 1: 自分 / -1: 相手 / OFF: 盤外
 
 const WIDTH = 11; // 半径4の盤 + 外周1マス
 const OFF = 9;
@@ -17,7 +17,7 @@ const WIN = 100000;
 const DRAW = 0;
 const TIME_LIMIT_MS = 700;
 
-const toIndex = (c: HexCoord) => (c.r + 5) * WIDTH + c.q + 5;
+export const toIndex = (c: HexCoord) => (c.r + 5) * WIDTH + c.q + 5;
 const CELLS = generateBoardCells();
 const CELL_INDEXES = CELLS.map(toIndex);
 const DIRECTION_STEPS = HEX_DIRECTIONS.map(d => d.r * WIDTH + d.q);
@@ -27,7 +27,7 @@ CELLS.forEach(c => {
   CENTER_VALUE[toIndex(c)] = 4 - hexDistance(c, { q: 0, r: 0 });
 });
 
-const EMPTY_BOARD: Board = new Int8Array(WIDTH * WIDTH).fill(OFF);
+export const EMPTY_BOARD: Board = new Int8Array(WIDTH * WIDTH).fill(OFF);
 CELL_INDEXES.forEach(i => { EMPTY_BOARD[i] = 0; });
 
 // 5マスが一直線に並ぶ組み合わせ（整列モードの評価用）
@@ -38,7 +38,7 @@ const FIVE_LINES: number[][] = CELL_INDEXES.flatMap(start =>
 );
 const LINE_VALUE = [0, 1, 6, 30, 140, 0];
 
-interface Move {
+export interface Move {
   rear: number; // 列の最後尾のマス
   step: number;
   length: number; // 動くコマ数（自分 + 相手。押し出されるコマも含む）
@@ -46,7 +46,7 @@ interface Move {
 }
 
 // 合法手を列挙する。同じ列のどのコマを選んでも結果は同じなので、最後尾のコマだけを調べる
-function generateMoves(board: Board, side: Side): Move[] {
+export function generateMoves(board: Board, side: Side): Move[] {
   const pushOuts: Move[] = [];
   const pushes: Move[] = [];
   const steps: Move[] = [];
@@ -71,7 +71,7 @@ function generateMoves(board: Board, side: Side): Move[] {
   return pushOuts.concat(pushes, steps); // 有力な手から読むと枝刈りが効く
 }
 
-function play(board: Board, move: Move): Board {
+export function play(board: Board, move: Move): Board {
   const next = board.slice();
   for (let n = move.pushesOut ? move.length - 1 : move.length; n > 0; n--) {
     next[move.rear + move.step * n] = next[move.rear + move.step * (n - 1)];
@@ -80,12 +80,12 @@ function play(board: Board, move: Move): Board {
   return next;
 }
 
-function hasFive(board: Board, side: Side): boolean {
+export function hasFive(board: Board, side: Side): boolean {
   return FIVE_LINES.some(line => line.every(i => board[i] === side));
 }
 
 // side から見た評価値
-function evaluate(board: Board, side: Side, gameMode: GameMode): number {
+export function evaluate(board: Board, side: Side, gameMode: GameMode): number {
   let score = 0;
   for (const i of CELL_INDEXES) {
     const cell = board[i];
