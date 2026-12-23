@@ -133,12 +133,16 @@ export async function submitMove(pieceId: string, to: HexCoord): Promise<void> {
   if (!ok) reconnect();
 }
 
-// 投了と、再戦の申し込み。返事が無ければ、つなぎ直して最新の状態に合わせる
+// 投了と、再戦の申し込み。返事が無いか断られたら、つなぎ直して最新の状態に合わせる
 export async function submitAction(send: () => Promise<ActionResponse>): Promise<void> {
   const { roomId, update } = useOnlineStore.getState();
+  const { winner } = useGameStore.getState();
   update({ failed: null });
-  const answered = await send().then(() => true, () => false);
-  if (answered || useOnlineStore.getState().roomId !== roomId) return;
+  const ok = await send().then(res => res.success, () => false);
+  const { roomId: current, seats } = useOnlineStore.getState();
+  if (ok || current !== roomId) return;
+  // 先に決着したか、相手が退室していて断られたなら、その結果がもう画面に出ている
+  if (useGameStore.getState().winner !== winner || seats.black.left || seats.white.left) return;
   update({ failed: 'action' });
   reconnect();
 }

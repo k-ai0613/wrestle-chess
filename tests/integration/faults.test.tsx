@@ -372,6 +372,48 @@ describe('対局中の返事が来ない', () => {
     expect(rival.state!.winner).toBeNull()
   })
 
+  // 切れた後のつなぎ直しでは、席に戻る前に投了が届き、サーバーに断られる
+  test('端末が眠って起きた直後に押して、投了にならなかったら、知らせて、もう一度押せる', async () => {
+    const { rival } = await startAsBlack()
+    vi.setSystemTime(Date.now() + 60_000) // 時計だけが進み、切断にはまだ気づいていない
+    await press('投了')
+    await answer('投了')
+    await advanceSlowly(5)
+    await sees('返事を確認できませんでした。もう一度押してください')
+    await reconnected()
+    expect(rival.state!.winner).toBeNull()
+    await press('投了')
+    await answer('投了')
+    await sees('白の勝利！')
+    expect(alertText()).toBeNull()
+  })
+
+  test.each([
+    ['相手が先に投了していて、自分の投了が', async (rival: Player) => {
+      const deliver = silence()
+      await rival.act('resign')
+      await press('投了')
+      await answer('投了')
+      return deliver
+    }, '黒の勝利！'],
+    ['相手が先に退室していて、再戦の申し込みが', async (rival: Player) => {
+      await rival.act('resign')
+      await sees('黒の勝利！')
+      const deliver = silence()
+      await rival.act('leaveRoom')
+      await press('もう一度')
+      return deliver
+    }, '相手は退室しました'],
+  ])('%s断られたときは、押し直すようには知らせない', async (_name, cross, result) => {
+    const { rival } = await startAsBlack()
+    const deliver = await cross(rival)
+    await advance(0) // 断られた返事も、画面の手前まで届くのを待つ
+    await act(async () => { deliver() })
+    await sees(result)
+    await advanceSlowly(3)
+    expect(alertText()).toBeNull()
+  })
+
   test('再戦の申し込みの返事が無く、つなぎ直しで申し込みが取り消されたら、もう一度押せる', async () => {
     const { rival } = await startAsBlack()
     await rival.act('resign')
