@@ -247,6 +247,15 @@ describe('ローカル対戦', () => {
   })
 })
 
+test('「CPU対戦」を続けて押した2回目が、難易度のボタンに当たっても始まらない', async () => {
+  openApp()
+  await press('CPU対戦')
+  fireEvent.click(button('ふつう'), { detail: 2 })
+  expect(screen.queryByText('vs CPU (ふつう)')).toBeNull()
+  fireEvent.click(button('ふつう'), { detail: 1 })
+  expect(screen.getByText('vs CPU (ふつう)')).toBeTruthy()
+})
+
 describe('CPU 対戦', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
