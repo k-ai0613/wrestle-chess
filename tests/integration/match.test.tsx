@@ -4,7 +4,8 @@ import { useGameStore } from '../../src/store/gameStore'
 import { saveSeat } from '../../src/utils/seatStorage'
 import { button, cellAt, hasButton, lookAt, movableCells, openApp, press, showGame, tap } from '../support/app'
 import {
-  Player, advance, advanceSlowly, appSocket, cut, eventually, seatRecords, sees, silence, startAsBlack, startAsWhite, startServer, stopClock,
+  Player, advance, advanceSlowly, appSocket, cut, eventually, seatRecords, sees, silence, startAsBlack, startAsWaiting, startAsWhite,
+  startServer, stopClock,
 } from '../support/online'
 
 vi.mock('socket.io-client', async original => (await import('../support/online')).tap(await original()))
@@ -146,6 +147,47 @@ describe('決着', () => {
     await sees('相手の接続が切れています')
     expect(timer()).toBe('残り 3:00')
   })
+
+  test('切れている間に相手が指していたら、戻ったときの残り時間は、自分の番のものに変わっている', async () => {
+    stopClock()
+    const { rival } = await startAsWhite({ turnMs: 60_000 })
+    cut()
+    await eventually(() => expect(rival.room!.seats.white.connected).toBe(false))
+    await rival.move(at(2, -2), at(2, -1))
+    await advance(2_000) // この間に、つなぎ直す
+    await sees('あなたの番です')
+    expect(timer()).toMatch(/^残り 0:5\d$/)
+  })
+
+  test('別の部屋で対局が続いていても、時間切れは自分の部屋の時計で判定される', async () => {
+    stopClock()
+    await startAsBlack({ firstTurnMs: 10_000 })
+    const black = new Player()
+    const { roomId } = await black.create()
+    await new Player().join(roomId)
+    await eventually(() => expect(black.state).not.toBeNull())
+    await black.move(at(2, -2), at(2, -1))
+    await advanceSlowly(10)
+    await sees('白の勝利！')
+    expect(shows('黒が時間切れになりました')).toBe(true)
+  })
+
+  test('押し出しの無いまま150手になると引き分けになり、再戦できる', async () => {
+    const { rival } = await startAsBlack({ rateWindowMs: 50 }) // 続けて指すので、操作の回数をすぐに戻す
+    const idAt = (q: number, r: number) => game().pieces.find(p => p.position.q === q && p.position.r === r)!.id
+    const [black, white] = [idAt(2, -2), idAt(-2, 2)]
+    for (let turn = 0; turn < 75; turn++) { // 両者が、1つのコマを行き来させる
+      const isOut = turn % 2 === 0
+      expect(await appSocket().emitWithAck('move', black, at(2, isOut ? -1 : -2))).toEqual({ success: true })
+      expect(await rival.socket.emitWithAck('move', white, at(-2, isOut ? 1 : 2))).toEqual({ success: true })
+    }
+    await sees('引き分け')
+    expect(shows('150手のあいだ押し出しがありませんでした')).toBe(true)
+    await inSync(rival)
+    await press('もう一度')
+    await rival.act('resetGame')
+    await sees('相手の番です')
+  })
 })
 
 describe('再戦', () => {
@@ -162,6 +204,20 @@ describe('再戦', () => {
     await rival.move(at(-2, 2), at(-2, 1))
     await sees('あなたの番です')
     await inSync(rival)
+  })
+
+  test('切れている間は申し込めない。その間に来た相手の申し込みは、戻ったときに知らせが出て、受けると始まる', async () => {
+    const { rival } = await startAsBlack()
+    await rival.act('resign')
+    await sees('黒の勝利！')
+    cut()
+    await sees('再接続しています...')
+    expect(isDisabled('もう一度')).toBe(true)
+    await eventually(() => expect(rival.room!.seats.black.connected).toBe(false))
+    await rival.act('resetGame')
+    await sees('相手が再戦を希望しています')
+    await press('もう一度')
+    await sees('相手の番です')
   })
 
   test('相手から申し込まれると知らせが出て、受けると始まる。次の決着では、前の申し込みは残っていない', async () => {
@@ -288,6 +344,7 @@ describe('自分が離れる', () => {
     await tap(2, -2)
     await tap(2, -1)
     expect(shows('送信中...')).toBe(false)
+    expect(alertText()).toBeNull()
     await vanishes('再接続しています...')
     expect(lookAt(2, -1).piece).toBeNull()
     await BLACK_MOVES()
@@ -453,15 +510,7 @@ describe('観戦', () => {
       await eventually(() => expect(appSocket().connected).toBe(false))
     }],
   ])('待っている間に、同じブラウザの別の画面が席に着いたら、この画面が%sも、その席の記録は消えない', async (_name, leaveOrReturn) => {
-    await startServer()
-    const host = new Player()
-    const { roomId: id } = await host.create()
-    host.socket.disconnect()
-    const guest = new Player()
-    await guest.join(id)
-    openApp(`/?room=${id}`)
-    await press('ルームに参加')
-    await sees('観戦者として入りました。対局が始まるのを待っています...')
+    const { id, guest } = await startAsWaiting()
     guest.socket.disconnect()
     await eventually(() => button('席に着いて対戦する'))
     const token = 'b'.repeat(32)

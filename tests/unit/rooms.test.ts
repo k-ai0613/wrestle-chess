@@ -118,14 +118,39 @@ test('決着した後、別々の時刻に切れた2人の席は、切れた順�
   expect(rooms.size).toBe(0)
 })
 
-test('相手が切断している間に勝ちの手で決着すると、相手の席は、決着した時から数えて残る', () => {
+test('引き分けで終わった部屋は、時間が過ぎても結果が変わらず、再戦でき、両者が離れれば片付く', () => {
   rooms.join('guest', id, null, 'net-2')
-  Object.assign(rooms.getState(id)!, { pieces: boardOf([[2, 0], [3, 0]], [[4, 0], [-4, 4]]), whitePiecesOut: 5 })
+  const DRAW = { winner: 'draw', endReason: 'noProgress' }
+  Object.assign(rooms.getState(id)!, { movesSincePushOut: 149 })
+  rooms.move('host', 'black-13', { q: 2, r: -1 })
+  expect(rooms.getState(id)).toMatchObject(DRAW)
+  expect(rooms.turnLeftMs(id)).toBeNull()
+  expect(rooms.resign('guest')).toBeNull()
+  pass(60_000)
+  expect(rooms.expire(id)).toBeNull()
+  expect(rooms.getState(id)).toMatchObject(DRAW)
+
+  rooms.offerRematch('guest')
+  rooms.offerRematch('host')
+  expect(rooms.getState(id)).toMatchObject({ winner: null, currentTurn: 'white', movesSincePushOut: 0 })
+  Object.assign(rooms.getState(id)!, { ...DRAW })
+  rooms.leave('guest', true)
+  rooms.leave('host', true)
+  pass(1_000)
+  expect(rooms.expire(id)).toMatchObject({ closed: true })
+})
+
+test.each([
+  ['勝ちの手', 'black', { pieces: boardOf([[2, 0], [3, 0]], [[4, 0], [-4, 4]]), whitePiecesOut: 5 }, 'black-1', { q: 4, r: 0 }],
+  ['引き分けの手', 'draw', { movesSincePushOut: 149 }, 'black-13', { q: 2, r: -1 }],
+])('相手が切断している間に%sで決着すると、相手の席は、決着した時から数えて残る', (_, winner, state, pieceId, to) => {
+  rooms.join('guest', id, null, 'net-2')
+  Object.assign(rooms.getState(id)!, state)
   rooms.leave('guest', true)
   pass(4_000) // 席を残す時間（1秒）は過ぎているが、対局中なので席は空かない
   expect(rooms.expire(id)).toBeNull()
-  expect(rooms.move('host', 'black-1', { q: 4, r: 0 })).toMatchObject({ board: true })
-  expect(rooms.getState(id)!.winner).toBe('black')
+  expect(rooms.move('host', pieceId, to)).toMatchObject({ board: true })
+  expect(rooms.getState(id)!.winner).toBe(winner)
   pass(999)
   expect(rooms.expire(id)).toBeNull()
   expect(rooms.seatStatus(id, 'white')).toEqual({ connected: false, left: false })

@@ -168,6 +168,20 @@ export async function startAsWhite(limits = {}) {
   return { id, rival }
 }
 
+// 画面が、席の埋まった部屋に観戦で入って待っている側。部屋を作った人が離れているので、まだ始まらない
+export async function startAsWaiting(limits = {}) {
+  await startServer(limits)
+  const host = new Player()
+  const { roomId: id, token } = await host.create()
+  host.socket.disconnect()
+  const guest = new Player()
+  await guest.join(id)
+  openApp(`/?room=${id}`)
+  await press('ルームに参加')
+  await sees('観戦者として入りました。対局が始まるのを待っています...')
+  return { id, token, guest }
+}
+
 // 電波が切れた（画面はすぐ気づいて、自動でつなぎ直す）
 export const cut = () => { appSocket().io.engine.close() }
 

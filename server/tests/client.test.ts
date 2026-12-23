@@ -1,8 +1,10 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { createInitialGameState } from '../../src/utils/gameRules';
 import { forgetSeat, holdSeat, loadSeat, loadSeats, saveSeat } from '../../src/utils/seatStorage';
 import { isValidRoomResponse } from '../../src/utils/validation';
@@ -129,6 +131,36 @@ test('本番では、許可するサイトの設定が無ければ起動しな�
   const server = await boot({ NODE_ENV: 'production', ALLOWED_ORIGINS: ' , ' });
   assert.equal(server.isStarted, false);
   assert.match(server.output(), /ALLOWED_ORIGINS/);
+});
+
+test('CLIENT_IP_HEADER に書いたヘッダーで、接続元を見分ける', async () => {
+  const server = await boot({ CLIENT_IP_HEADER: 'X-Test-Ip' });
+  try {
+    assert.equal(await server.status('https://example.com'), 200); // ヘッダーが無いので、分からないとログに出る
+    for (let ms = 0; ms < 5000 && !server.output().includes('X-Test-Ip'); ms += 10) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(server.output(), /接続元が分からない接続があります。X-Test-Ip /);
+  } finally {
+    await server.stop();
+  }
+});
+
+// 公開先には server/ の dependencies しか入らない（render.yaml の buildCommand）。
+// 画面と共用のファイルが、直下にしか無い部品を読むと、手元では動いても、公開先では起動しない
+test('サーバーが読むファイルは、公開先に入る部品だけを使う', () => {
+  const { dependencies } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { dependencies: object };
+  const files = new Set<string>();
+  const outside: string[] = [];
+  const visit = (url: URL) => {
+    if (files.has(url.href)) return;
+    files.add(url.href);
+    for (const { fileName } of ts.preProcessFile(readFileSync(url, 'utf8')).importedFiles) {
+      if (fileName.startsWith('.')) visit([`${fileName}.ts`, `${fileName}/index.ts`].map(path => new URL(path, url)).find(existsSync)!);
+      else if (!fileName.startsWith('node:') && !(fileName in dependencies)) outside.push(`${url.pathname}: ${fileName}`);
+    }
+  };
+  visit(new URL('../src/index.ts', import.meta.url));
+  assert.ok([...files].some(file => file.endsWith('/src/utils/gameRules.ts')));
+  assert.deepEqual(outside, []);
 });
 
 test('許可するサイトの末尾に / が付いていても、そのサイトの画面はつながる', async () => {

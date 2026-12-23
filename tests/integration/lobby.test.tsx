@@ -5,7 +5,8 @@ import { useGameStore } from '../../src/store/gameStore'
 import { createInitialPieces } from '../../src/utils/gameRules'
 import { button, hasButton, openApp, press, user } from '../support/app'
 import {
-  Player, advance, advanceSlowly, appSocket, createRoom, cut, eventually, roomCount, roomId, seatRecords, sees, startServer, stopClock,
+  Player, advance, advanceSlowly, appSocket, createRoom, cut, eventually, roomCount, roomId, seatRecords, sees, startAsWaiting, startServer,
+  stopClock,
 } from '../support/online'
 
 vi.mock('socket.io-client', async original => (await import('../support/online')).tap(await original()))
@@ -291,16 +292,7 @@ describe('部屋に入る', () => {
   })
 
   test('席が埋まっていれば観戦で待ち、席が空くと「席に着いて対戦する」で座れる', async () => {
-    await startServer()
-    const host = new Player()
-    const { roomId: id, token } = await host.create()
-    host.socket.disconnect()
-    const guest = new Player()
-    await guest.join(id)
-
-    openApp(`/?room=${id}`)
-    await press('ルームに参加')
-    await sees('観戦者として入りました。対局が始まるのを待っています...')
+    const { id, token, guest } = await startAsWaiting()
     expect(hasButton('席に着いて対戦する')).toBe(false)
     expect(seatRecords()).toEqual([])
 
@@ -314,6 +306,13 @@ describe('部屋に入る', () => {
     expect(seatRecords()).toEqual([expect.objectContaining({ roomId: id, isHeld: false })])
     await new Player().join(id, token)
     await sees('相手の番です')
+  })
+
+  test('観戦で待っている間に対局が始まると、盤に替わる', async () => {
+    const { id, token } = await startAsWaiting()
+    await new Player().join(id, token)
+    await eventually(() => expect(screen.getAllByText('観戦')).toHaveLength(2)) // 自分の立場と、下の案内
+    expect(hasButton('メニュー')).toBe(true)
   })
 
   test('観戦の人数がいっぱいなら、入れないと知らせる', async () => {

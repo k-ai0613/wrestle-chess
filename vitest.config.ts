@@ -13,6 +13,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'logic', environment: 'node',
+          testTimeout: 60_000, // 計算の多いプロパティと差分のテストは、4コアの GitHub では手元の数倍かかる
           include: ['tests/{unit,property,differential}/**/*.test.ts'], exclude: domTests,
         },
       },

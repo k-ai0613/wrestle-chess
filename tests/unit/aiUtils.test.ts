@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Difficulty, Piece } from '../../src/types'
 import { getBestMove } from '../../src/utils/aiUtils'
+import { createInitialPieces } from '../../src/utils/gameRules'
 import { boardOf } from '../support/boards'
 
 const row = (r: number, ...qs: number[]) => qs.map(q => [q, r])
@@ -114,8 +115,8 @@ describe('制限時間', () => {
   }
   const BAIT = { from: { q: 2, r: -4 }, direction: RIGHT }
 
-  test('時間が足りれば、落とし返されて負ける手は選ばない', () => {
-    vi.spyOn(performance, 'now').mockReturnValue(0)
+  test('考え始めて0.6秒ではまだやめず、落とし返されて負ける手は選ばない', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(600).mockReturnValueOnce(0)
     expect(choose('normal')).not.toEqual(BAIT)
   })
 
@@ -130,6 +131,15 @@ describe('制限時間', () => {
     vi.spyOn(performance, 'now').mockImplementation(() => { throw new Error('boom') }).mockReturnValueOnce(0)
     expect(() => getBestMove(NOT_WINNING, 'white', 'normal')).toThrow('boom')
   })
+})
+
+test('同じ点の手が並んだら、いつも同じ手にはしない', () => {
+  const pieces = createInitialPieces('wrestle') // 左右が同じ形なので、同じ点の手がある
+  const pick = (value: number) => {
+    vi.spyOn(Math, 'random').mockReturnValue(value)
+    return getBestMove(pieces, 'black', 'normal')
+  }
+  expect(pick(0)).not.toEqual(pick(0.999))
 })
 
 test('CPU は黒としても同じように指せる', () => {

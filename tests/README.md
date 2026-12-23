@@ -32,7 +32,7 @@ E2E は 4317 と 4318 のポートを使います。同じPCで2つ同時に流�
 - `referenceRules.ts` は、本番のコードを写さず、決まりの文章から書く。写すと、同じ間違いに気づけない。
 - `golden.txt` は、ルールか初期配置を意図して変えたときだけ作り直す（`npx vitest run golden -u`）。差分を見てからコミットする。
 - 画面は、役割と文言（`getByRole`）で探す。盤のマスは `tests/support/app.tsx` と `tests/e2e/fixtures.ts` の補助で指定する。
-- 結合テストは `tests/support/online.ts` を使う。サーバーを立てる・相手を動かす・電波を切る・返事を落とす、がそろっている。時計を止める `stopClock` は、画面を開く前に呼ぶ。
+- 結合テストは `tests/support/online.ts` を使う。サーバーを立てる・相手を動かす・電波を切る・返事を落とす・止めておいた通信を1度にまとめて届ける、がそろっている。時計を止める `stopClock` は、画面を開く前に呼ぶ。
 - 期限と残り時間は、時計を止めて確かめる。本物の時計で短い期限（数百ミリ秒）と競争させると、遅いPCや GitHub で落ちる。待つときは `eventually` と `sees` を使う（`vi.waitFor` は、待つ間に止めた時計を進めてしまう）。
 - 「後から何も起きない」ことは、`advanceSlowly` で1秒ずつ進めて確かめる。一度に進めると、起きるはずのことも通信が間に合わずに起きず、壊れていても通る。
 - 足したテストは、確かめたいコードを1か所壊して流し、落ちることを見てから元に戻す。
@@ -44,17 +44,17 @@ E2E は 4317 と 4318 のポートを使います。同じPCで2つ同時に流�
 
 | 機能 | 正常 | 異常 | 境界 | 権限 | 表示 | 回帰 |
 |---|---|---|---|---|---|---|
-| 着手と押し出し | 単 pushUtils・gameRules | 単 gameRules（指せない手） | 単 pushUtils（盤の端・数の差）、差 rules（すべての場所と向き） | 単 gameRules（相手のコマ） | 単 App、E local | 差 golden、サ rules |
+| 着手と押し出し | 単 pushUtils・gameRules・hexUtils | 単 gameRules（指せない手） | 単 pushUtils（盤の端・数の差）、差 rules（すべての場所と向き） | 単 gameRules（相手のコマ） | 単 App、E local | 差 golden、サ rules |
 | 勝敗と引き分け | 単 gameRules・lineupUtils | プ rules（決着した後の手） | 単 gameRules（5個目と6個目・149手と150手・同時に5個） | ―（誰が指しても同じ） | 単 App（結果・引き分けの予告）、E local | 差 golden、サ rules |
-| CPU | 単 aiUtils、差 cpu | 単 aiUtils（動かせるコマが無い・時間切れ） | 差 cpu（めったに出ない局面） | 単 App・gameStore（考えている間は触れない） | E cpu（4段階） | サ rules |
+| CPU | 単 aiUtils、差 cpu | 単 aiUtils（動かせるコマが無い・時間切れ） | 差 cpu（めったに出ない局面・5個の並びの全部） | 単 App・gameStore（考えている間は触れない） | E cpu（4段階） | サ rules |
 | ローカルと CPU の対局画面 | 単 App・gameStore、E local・cpu | 単 App・gameStore（関係ないマス・無いコマ） | 単 App（残り20手・1手も指していないとき） | 単 gameStore（相手のコマ） | 単 components（HexBoard）、E layout | E local（フォーカス） |
 | 部屋を作る・招待する・入る | 結 lobby、E online、サ server | 結 lobby（無い部屋・コピーできない・招待の文を貼る）、単 rooms、サ network（部屋にいるまま別の部屋へ） | サ online（部屋の数・観戦の人数）、プ validation（どのIDの招待でも） | サ online（空いた席・許可したサイト） | 結 lobby、E layout | プ rooms、サ online |
-| オンラインの対局・決着・再戦 | 結 match、E online | 結 faults（返事が来ない・読めない）、E network | 結 match（残り1分・最初の手は10分）、サ online、サ network（時計が戻る） | サ server（手番・観戦の人）、E online | 単 components（TurnTimer）、E layout | プ rooms、サ online |
-| 切断・復帰・席の記録 | 結 match、E online（再読み込み） | 結 faults、E network | サ client（3件まで・12時間）、プ seatStorage | サ server・online（合言葉が無ければ座れない） | 結 match・faults | プ rooms、サ client |
+| オンラインの対局・決着・再戦 | 結 match、E online | 結 faults（返事が来ない・読めない）、E network | 結 match（残り1分・最初の手は10分・150手で引き分け）、単 rooms（引き分けの後）、サ online、サ network（時計が戻る） | サ server（手番・観戦の人）、サ network（ほかの部屋の人には届かない）、E online | 単 components（TurnTimer）、E layout | プ rooms、サ online |
+| 切断・復帰・席の記録 | 結 match、E online（再読み込み） | 結 faults（無言で切れる）、E network | サ client（3件まで・12時間）、単 App（6件まで出る）、プ seatStorage | サ server・online（合言葉が無ければ座れない） | 結 match・faults | プ rooms、サ client |
 | 観戦 | 結 match、E online | 結 match（いっぱい・部屋が閉じる） | サ online（人数の上限） | サ server、E online（操作できない） | 結 match | サ online |
-| サーバーの上限と接続元 | サ online・network（稼働確認）、単・プ clientAddress | サ server・network（壊れた入力）、単 rooms | サ online・network（回数・接続の数・部屋の数） | サ client・online・network（許可したサイトだけ） | 結 lobby（断った理由） | サ online |
+| サーバーの起動・上限・接続元 | サ client（起動の設定）、サ online・network（稼働確認）、単・プ clientAddress | サ server・network（壊れた入力）、サ client（公開先に無い部品を読む）、単 rooms | サ online・network（接続の数・部屋の数）、結 faults（回数の区切り） | サ client・online・network（許可したサイトだけ） | 結 lobby（断った理由） | サ online |
 | 届いたデータの検証 | 単・プ validation | 単・プ validation、結 faults | 単 validation | ―（人を区別しない） | 結 faults（壊れた盤面を映さない） | 単 validation |
-| メニュー・案内・言語・リンク | 単 App・components、E pages | 単 entryLink、E pages（知らないページ） | 単 i18n（言語の決め方） | ―（誰でも見られる） | 単 i18n・App（英語）、E layout・pages（先頭から見える） | E pages（戻った後の再読み込み） |
+| メニュー・案内・言語・リンク | 単 App・components・socket（対戦サーバーの有無）、E pages | 単 entryLink、E pages（知らないページ） | 単 i18n（言語の決め方） | ―（誰でも見られる） | 単 i18n・App（英語）、E layout・pages（先頭から見える） | E pages（戻った後の再読み込み） |
 | 広告とアプリ版 | 単 components（AdBanner）・viteConfig・App（戻るボタン） | 単 components（広告の失敗）・viteConfig（置き換えられない） | ―（数や長さの決まりが無い） | ―（人を区別しない） | E layout（端末の余白）、実機で見る（`MOBILE.md`） | 単 viteConfig |
 
 ## ここでは確かめていないこと
@@ -64,3 +64,4 @@ E2E は 4317 と 4318 のポートを使います。同じPCで2つ同時に流�
 - 見た目の画像の比較。`layout.spec.ts` が見るのは、はみ出し・重なり・押せる大きさだけ。
 - `android/` と `ios/` の中身。
 - Windows の WebKit での、HTTP だけの対戦（理由は `network.spec.ts`）。GitHub の Linux では流れる。
+- Firefox と WebKit での、招待リンクのコピー（貼り付けて確かめられるのは Chromium だけ）。

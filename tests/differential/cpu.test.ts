@@ -4,7 +4,7 @@ import type { GameMode, GameState, Piece, PieceColor } from '../../src/types'
 import { EMPTY_BOARD, evaluate, generateMoves, getBestMove, hasFive, play, toIndex, type Board, type Side } from '../../src/utils/aiUtils'
 import { addCoords, coordToKey, hexDistance } from '../../src/utils/hexUtils'
 import { applyMove, createInitialGameState } from '../../src/utils/gameRules'
-import { boardOf, CELLS, color, nextStates, placedState, playedGame } from '../support/boards'
+import { boardOf, CELLS, color, crowdedState, nextStates, placedState, playedGame } from '../support/boards'
 import { DIRECTIONS, FIVES } from './referenceRules'
 
 const toBoard = (pieces: Piece[], me: PieceColor): Board => {
@@ -13,18 +13,34 @@ const toBoard = (pieces: Piece[], me: PieceColor): Board => {
   return board
 }
 
-test('CPU が考える手と、正規のルールで指せる手は、着手後の盤がすべて一致する', async () => {
+test('CPU が考える自分の手と相手の手は、正規のルールで指せる手と、着手後の盤がすべて一致する', async () => {
   const compare = (state: GameState) => {
     if (state.winner) return
-    const me = state.currentTurn
-    const byRules = new Set(nextStates(state).map(m => toBoard(m.next.pieces, me).join()))
-    const start = toBoard(state.pieces, me)
-    const byCpu = generateMoves(start, 1).map(m => play(start, m).join())
-    expect(new Set(byCpu)).toEqual(byRules)
-    expect(byCpu).toHaveLength(byRules.size)
+    const moves = nextStates(state)
+    const [mover, rival]: PieceColor[] = state.currentTurn === 'black' ? ['black', 'white'] : ['white', 'black']
+    for (const [side, me] of [[1, mover], [-1, rival]] as const) { // 盤の 1 は自分のコマ、-1 は相手のコマ
+      const start = toBoard(state.pieces, me)
+      const byRules = new Set(moves.map(m => toBoard(m.next.pieces, me).join()))
+      const byCpu = generateMoves(start, side).map(m => play(start, m).join())
+      expect(new Set(byCpu)).toEqual(byRules)
+      expect(byCpu).toHaveLength(byRules.size)
+    }
   }
+  const placed = fc.oneof(placedState('wrestle', 9, 14), placedState('lineup', 1, 14), crowdedState, crowdedState)
   await fc.assert(fc.property(playedGame(30), states => states.forEach(compare)), { numRuns: 30 })
-  await fc.assert(fc.property(fc.oneof(placedState('wrestle', 9, 14), placedState('lineup', 1, 14)), compare), { numRuns: 200 })
+  await fc.assert(fc.property(placed, compare), { numRuns: 400 })
+})
+
+test('5個の並びは、盤の75通りのどれでも、どちらの側から見ても分かる', () => {
+  expect(FIVES).toHaveLength(75)
+  for (const line of FIVES) {
+    const cells = line.map(key => key.split(',').map(Number))
+    for (const [me, expected] of [['black', [true, false]], ['white', [false, true]]] as const) {
+      const board = toBoard(boardOf(cells, []), me)
+      expect([hasFive(board, 1), hasFive(board, -1)], line.join(' ')).toEqual(expected)
+    }
+    expect(hasFive(toBoard(boardOf(cells.slice(1), []), 'black'), 1)).toBe(false)
+  }
 })
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)

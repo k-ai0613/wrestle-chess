@@ -8,7 +8,7 @@ import { WATCH_ONLY } from '../../src/utils/onlineProtocol'
 import { button, hasButton, lookAt, openApp, press, tap, user } from '../support/app'
 import {
   Player, advance, advanceSlowly, appSocket, connectTo, createRoom, cut, eventually, replaceNextReply, roomCount, roomId, seatRecords,
-  sees, silence, silenceNextConnection, startAsBlack, startAsWhite, startServer, stopClock,
+  sees, silence, silenceNextConnection, startAsBlack, startAsWaiting, startAsWhite, startServer, stopClock,
 } from '../support/online'
 
 vi.mock('socket.io-client', async original => (await import('../support/online')).tap(await original()))
@@ -166,15 +166,19 @@ describe('部屋に入る返事が来ない・読めない', () => {
     expect(host.room!.seats.white).toEqual({ connected: false, left: false })
   })
 
-  test('返事が無ければ10秒で知らせる。もう一度参加すると、同じ席で対局に入れる', async () => {
+  test('返事が無ければ10秒で知らせる。もう一度参加すると、同じ席で対局に入れる。入れるまでは、入れた部屋に数えない', async () => {
     const { id, host } = await openInvite()
     silenceNextConnection()
-    await press('ルームに参加')
-    await eventually(() => expect(host.state).not.toBeNull())
-    await advance(10_000)
-    expect(alertText()).toBe(NOT_CONNECTED)
-    expect(seatRecords()).toEqual([expect.objectContaining({ roomId: id, isHeld: true })])
-    await isSeatKept(host)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await press('ルームに参加')
+      await eventually(() => expect(host.room!.seats.white.connected).toBe(true))
+      await advance(10_000)
+      expect(alertText()).toBe(NOT_CONNECTED)
+      expect(seatRecords()).toEqual([expect.objectContaining({ roomId: id, isHeld: true })])
+      await isSeatKept(host)
+      await eventually(() => expect(appSocket().connected).toBe(true))
+      if (attempt === 0) silence()
+    }
     await press('ルームに参加')
     await sees('相手の番です')
     expect(seatRecords()).toEqual([expect.objectContaining({ roomId: id, isHeld: false })])
@@ -207,15 +211,7 @@ describe('部屋に入る返事が来ない・読めない', () => {
 
   // 観戦で待っていて、空いた席に着こうとしたが、返事が無い（か、読めない）
   const takeSeat = async (breakReply: () => void, limits = {}) => {
-    await startServer(limits)
-    const host = new Player()
-    const { roomId: id, token } = await host.create()
-    host.socket.disconnect()
-    const guest = new Player()
-    await guest.join(id)
-    openApp(`/?room=${id}`)
-    await press('ルームに参加')
-    await sees('観戦者として入りました。対局が始まるのを待っています...')
+    const { id, token, guest } = await startAsWaiting(limits)
     guest.socket.disconnect()
     await eventually(() => button('席に着いて対戦する'))
     breakReply()
@@ -223,16 +219,20 @@ describe('部屋に入る返事が来ない・読めない', () => {
     return { id, token }
   }
 
-  test('席に着けたか分からないまま「戻る」を押しても、席は残り、メニューから戻れる', async () => {
-    await takeSeat(silence)
+  test('席に着けたか分からないまま「戻る」を押しても、始まっていた対局は負けにならず、メニューから戻れる', async () => {
+    const { id, token } = await takeSeat(silence)
     expect((button('席に着いて対戦する') as HTMLButtonElement).disabled).toBe(true)
     silenceNextConnection()
     await advance(10_000)
     expect(alertText()).toBe(NOT_CONNECTED)
+    await eventually(() => expect(appSocket().connected).toBe(true))
+    const host = new Player()
+    await host.join(id, token)
+    await eventually(() => expect(host.state).not.toBeNull()) // つなぎ直して席に着いていたので、始まった
     await press('戻る')
-    await advance(25_000)
+    await isSeatKept(host)
     await press('対戦に戻る')
-    await sees('部屋を作った人が戻るのを待っています...')
+    await sees('相手の番です')
   })
 
   test.each([
@@ -751,6 +751,24 @@ describe('退室が届いたか分からない', () => {
     expect(hasButton('もう一度')).toBe(true)
   })
 
+  test('退室の返事を待つ間も、ほかの部屋には、メニューから戻れる', async () => {
+    const { id } = await startAsWhite()
+    cleanup()
+    await advance(1_000) // 席の記録は、残した時刻で見分ける
+    const host = new Player()
+    const { roomId: finished } = await host.create()
+    openApp(`/?room=${finished}`)
+    await press('ルームに参加')
+    await sees('相手の番です')
+    await host.act('resign')
+    await sees('白の勝利！')
+    silence({ both: true })
+    await press('メニュー')
+    await press('対戦に戻る') // 抜けた部屋は出ていないので、1つだけ
+    await sees('相手の番です')
+    expect(shows(id)).toBe(true)
+  })
+
   test('2秒を過ぎても、20秒までに退室の返事が届けば、「対戦に戻る」は消える', async () => {
     await finish()
     const deliver = silence()
@@ -862,6 +880,26 @@ describe('退室が届いたか分からない', () => {
     await new Player().join(id, token)
     await sees('相手の番です')
   })
+})
+
+test('相手の電波が無言で切れても、20秒以内に分かる', async () => {
+  const { rival } = await startAsBlack()
+  silence({ both: true, socket: rival.socket })
+  await advanceSlowly(20)
+  await sees('相手の接続が切れています')
+})
+
+test('サーバーが受け付ける操作の回数は、10秒ごとに何度でも戻る', async () => {
+  await startServer()
+  const player = new Player()
+  await player.create()
+  let answers = 0
+  for (const total of [59, 119, 179]) { // 1回目は、部屋の作成と合わせて60回まで
+    for (let i = 0; i < 70; i++) player.socket.emit('resign', () => { answers++ })
+    await eventually(() => expect(answers).toBe(total))
+    await advance(10_000)
+    expect(answers).toBe(total)
+  }
 })
 
 test('部屋にいないときにサーバーから切られても、別の画面で開いたとは知らせず、次の操作でつなぎ直す', async () => {

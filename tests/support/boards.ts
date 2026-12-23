@@ -1,7 +1,7 @@
 import * as fc from 'fast-check'
 import { HEX_DIRECTIONS, type GameMode, type GameState, type HexCoord, type Piece, type PieceColor } from '../../src/types'
 import { applyMove, createInitialGameState } from '../../src/utils/gameRules'
-import { addCoords, generateBoardCells } from '../../src/utils/hexUtils'
+import { addCoords, generateBoardCells, hexDistance } from '../../src/utils/hexUtils'
 
 export const CELLS = generateBoardCells()
 
@@ -24,9 +24,9 @@ export const nextStates = (state: GameState): { pieceId: string; to: HexCoord; n
 export const gameMode = fc.constantFrom<GameMode>('wrestle', 'lineup')
 export const color = fc.constantFrom<PieceColor>('black', 'white')
 
-// 初期配置から合法手だけで進めた対局。決着したらそこで終わる
+// 初期配置から合法手だけで進めた対局。決着したらそこで終わる（size が無いと、10手までしか進まない）
 export const playedGame = (maxMoves = 60) =>
-  fc.tuple(gameMode, color, fc.array(fc.nat(), { maxLength: maxMoves })).map(([mode, first, picks]) => {
+  fc.tuple(gameMode, color, fc.array(fc.nat(), { maxLength: maxMoves, size: 'max' })).map(([mode, first, picks]) => {
     const states = [createInitialGameState(mode, first)]
     for (const pick of picks) {
       const moves = nextStates(states[states.length - 1])
@@ -48,3 +48,20 @@ export const placedState = (mode: GameMode, min: number, max: number) =>
       blackPiecesOut: 14 - black,
       whitePiecesOut: 14 - white,
     }))
+
+// 1か所に固まった局面。押し合い・5個の並び・動けない形が、でたらめに置くより多くできる
+export const crowdedState = fc.record({
+  mode: gameMode, turn: color, center: fc.constantFrom(...CELLS),
+  noise: fc.array(fc.double({ min: 0, max: 1.5, noNaN: true }), { minLength: CELLS.length, maxLength: CELLS.length }),
+  black: fc.integer({ min: 1, max: 14 }), white: fc.integer({ min: 1, max: 14 }), isMixed: fc.boolean(),
+}).map(({ mode, turn, center, noise, black, white, isMixed }): GameState => {
+  const near = CELLS.map((cell, i) => ({ cell, at: hexDistance(cell, center) + noise[i], mix: noise[i] }))
+    .sort((a, b) => a.at - b.at).slice(0, black + white)
+  if (isMixed) near.sort((a, b) => a.mix - b.mix) // 色を混ぜる
+  return {
+    ...createInitialGameState(mode, turn),
+    pieces: near.map(({ cell: { q, r } }, i) => (i < black ? pieceAt('black', i, q, r) : pieceAt('white', i - black, q, r))),
+    blackPiecesOut: Math.min(5, 14 - black),
+    whitePiecesOut: Math.min(5, 14 - white),
+  }
+})

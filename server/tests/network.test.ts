@@ -42,6 +42,8 @@ async function serve(options: Partial<Parameters<typeof createGameServer>[0]> = 
   return { url, connect, startGame };
 }
 
+// サーバーとの間を1往復する。先に送られたものは、この間に届き終わる
+const roundTrip = (c: Client) => c.emitWithAck('resetGame');
 const create = async (c: Client) => (await c.emitWithAck('createRoom', 'wrestle')) as Entered;
 const join = async (c: Client, id: string) => (await c.emitWithAck('joinRoom', id, null)) as Entered;
 const within = <T>(promise: Promise<T>, ms = 1500) =>
@@ -109,6 +111,44 @@ test('部屋にいるまま別の部屋に入ると、前の部屋からは退�
   const moved = nextState(black);
   assert.deepEqual(await other.emitWithAck('move', ...OPENING), { success: true });
   assert.equal((await moved).currentTurn, 'white');
+
+  // 前の部屋が閉じたことは、もう届かない
+  const got: string[] = [];
+  black.onAny(event => got.push(event));
+  await white.emitWithAck('leaveRoom');
+  await roundTrip(black);
+  assert.deepEqual(got, []);
+});
+
+test('ほかの部屋で何が起きても、自分の部屋の人には届かない', async () => {
+  const { connect, startGame } = await serve();
+  const mine = Object.values(await startGame());
+  await Promise.all(mine.map(roundTrip));
+  const got: string[] = [];
+  for (const client of mine) client.onAny(event => got.push(event));
+
+  const { black, white } = await startGame();
+  await black.emitWithAck('move', ...OPENING);
+  await white.emitWithAck('resign');
+  await white.emitWithAck('resetGame');
+  await black.emitWithAck('leaveRoom');
+  await white.emitWithAck('leaveRoom'); // 部屋が閉じる
+  const host = await connect();
+  const { roomId } = await create(host);
+  await (await connect()).emitWithAck('joinRoom', roomId, 'watch');
+  await host.emitWithAck('leaveRoom'); // 観戦の人だけが残って、部屋が閉じる
+  await Promise.all(mine.map(roundTrip));
+  assert.deepEqual(got, []);
+});
+
+test('接続元のヘッダーが届いていなければ、1度だけログに出す', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const { connect } = await serve({ clientIpHeader: 'X-Test-Ip' });
+  await connect({ 'x-test-ip': '203.0.113.1' });
+  assert.equal(warn.mock.callCount(), 0);
+  await connect();
+  await connect();
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [['接続元が分からない接続があります。X-Test-Ip を確かめてください']]);
 });
 
 test('サーバーの時計が途中で戻っても、時間切れは判定される', async t => {

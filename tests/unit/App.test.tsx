@@ -54,6 +54,15 @@ describe('メニュー', () => {
     expect(screen.getByText('3 moves')).toBeTruthy()
   })
 
+  test('戻れる対戦は、残っている記録の数（6件まで）だけ、IDつきで出る', () => {
+    const ids = ['AAAAAA', 'BBBBBB', 'CCCCCC', 'DDDDDD', 'EEEEEE', 'FFFFFF']
+    localStorage.setItem('wrestle-chess:seats', JSON.stringify(
+      ids.map((roomId, i) => ({ roomId, token: 'a'.repeat(32), savedAt: Date.now(), isHeld: i >= 3 }))
+    ))
+    openApp()
+    expect(screen.getAllByRole('button', { name: /^対戦に戻る/ }).map(b => b.textContent)).toEqual(ids.map(id => `対戦に戻る${id}`))
+  })
+
   test.each([
     ['遊び方', '遊び方', 'How to Play'],
     ['このゲームについて', 'Wrestle Chessについて', 'About Wrestle Chess'],

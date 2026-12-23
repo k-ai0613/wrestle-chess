@@ -30,13 +30,14 @@ interface Room {
   turnEndsAt: number
   firstTurn: PieceColor
   rematch: Set<PieceColor> // 再戦を申し込んだ人
+  quiet: number // 対局を始めるときに、押し出しの無いまま進んだことにする手数
 }
 
 // who は操作する人。aim が true なら、その操作に意味がある人の中から選ぶ
 interface By { who: number; aim: boolean }
 type Key = 'saved' | 'none' | 'made' | 'wrong' | 'watch' // 入るときに渡す合言葉
 type Action =
-  | By & { kind: 'create'; mode: GameMode }
+  | By & { kind: 'create'; mode: GameMode; quiet: number }
   | By & { kind: 'join'; room: number; key: Key }
   | By & { kind: 'move'; pick: number; isLegal: boolean }
   | By & { kind: 'resign' | 'rematch' | 'disconnect' | 'leave' }
@@ -45,7 +46,7 @@ type Action =
 const by = { who: fc.nat(CLIENTS.length - 1), aim: fc.constantFrom(true, true, true, false) }
 const plain = (kind: 'resign' | 'rematch' | 'disconnect' | 'leave') => fc.record({ kind: fc.constant(kind), ...by })
 const action: fc.Arbitrary<Action> = fc.oneof(
-  { weight: 6, arbitrary: fc.record({ kind: fc.constant('create'), ...by, mode: fc.constantFrom<GameMode>('wrestle', 'lineup') }) },
+  { weight: 6, arbitrary: fc.record({ kind: fc.constant('create'), ...by, mode: fc.constantFrom<GameMode>('wrestle', 'lineup'), quiet: fc.constantFrom(0, 0, 149) }) },
   { weight: 12, arbitrary: fc.record({ kind: fc.constant('join'), ...by, room: fc.nat(), key: fc.constantFrom<Key>('saved', 'saved', 'none', 'made', 'made', 'wrong', 'watch') }) },
   { weight: 4, arbitrary: fc.record({ kind: fc.constant('move'), ...by, pick: fc.nat(), isLegal: fc.boolean() }) },
   { weight: 5, arbitrary: plain('resign') },
@@ -58,7 +59,7 @@ const action: fc.Arbitrary<Action> = fc.oneof(
 // 起きたことの回数。空回りしていないことを最後に確かめる
 const happened = {
   started: 0, moved: 0, refused: 0, resigned: 0, left: 0, timedOut: 0, rematched: 0, returned: 0, replaced: 0,
-  watched: 0, evicted: 0, tooMany: 0, busy: 0, inherited: 0, freed: 0,
+  watched: 0, evicted: 0, tooMany: 0, busy: 0, inherited: 0, freed: 0, drawn: 0,
 }
 
 class World {
@@ -97,6 +98,11 @@ class World {
     return roomId !== null && this.manager.getState(roomId)?.winner === null
   }
 
+  // 引き分け（150手）にも届くように、対局の途中まで進んだことにする
+  skipAhead(roomId: string) {
+    this.manager.getState(roomId)!.movesSincePushOut = this.rooms.get(roomId)!.quiet
+  }
+
   // 対局が決着した。切断している人の席は、ここから数え直して残す
   settle(roomId: string) {
     for (const color of COLORS) {
@@ -119,7 +125,7 @@ class World {
     return !seats.black && !(isStarted && seats.white)
   }
 
-  // 最後の人がいなくなった時刻
+  // 席を残す時間を最後に数え始めた時刻（切れた時刻か、切れたまま決着した時刻）。上限に達したら、これが古い部屋から閉じる
   emptySince(roomId: string): number {
     const { seats } = this.rooms.get(roomId)!
     return Math.max(...COLORS.map(c => seats[c]?.awayAt ?? 0))
@@ -178,7 +184,7 @@ class World {
     else if (role === 'black') happened.inherited++
   }
 
-  create(person: Person, mode: GameMode) {
+  create(person: Person, mode: GameMode, quiet: number) {
     this.leave(person, false)
     const ownedBy = (client: string) => [...this.rooms.values()].filter(r => (r.seats.black ?? r.seats.white)!.client === client).length
     const closable = [...this.rooms.keys()].filter(id => this.manager.getState(id)?.winner && this.inRoom(id).length === 0)
@@ -194,11 +200,12 @@ class World {
       expect(isFull).toBe(true) // 上限に達していなければ断らない
       expect(res.error).toBe(isOwnedFull ? 'TOO_MANY_ROOMS' : 'SERVER_BUSY')
       expect(evicted).toEqual([]) // 作れないのに、ほかの部屋を閉じない
+      expect(oldestFirst.length).toBeLessThan(excess) // 閉じてよい部屋が足りていれば、断らない
       happened[isOwnedFull ? 'tooMany' : 'busy']++
       return
     }
     expect(evicted).toHaveLength(Math.max(0, excess)) // 閉じるのは、上限に収まる分だけ
-    expect(evicted.map(c => this.emptySince(c.roomId))).toEqual(oldestFirst.slice(0, evicted.length)) // 人がいなくなったのが古い順
+    expect(evicted.map(c => this.emptySince(c.roomId))).toEqual(oldestFirst.slice(0, evicted.length))
     for (const change of evicted) {
       expect(change.closed).toBe(true)
       expect(closable).toContain(change.roomId) // 待機中と対局中、人がいる部屋は閉じない
@@ -209,7 +216,7 @@ class World {
     expect(this.rooms.has(res.roomId)).toBe(false)
     this.rooms.set(res.roomId, {
       seats: { black: { token: this.newToken(res.token), client: person.client, awayAt: 0 }, white: null },
-      turnEndsAt: 0, firstTurn: 'black', rematch: new Set(),
+      turnEndsAt: 0, firstTurn: 'black', rematch: new Set(), quiet,
     })
     this.enter(person, res.roomId, 'black', res.token)
     expect(ownedBy(person.client)).toBeLessThanOrEqual(limit)
@@ -286,6 +293,7 @@ class World {
     expect(res.gameState).toMatchObject({ currentTurn: 'black', winner: null, movesSincePushOut: 0 })
     expect(res.turnLeftMs).toBe(LIMITS.firstTurnMs)
     room.turnEndsAt = Date.now() + LIMITS.firstTurnMs
+    this.skipAhead(roomId)
     happened.started++
   }
 
@@ -308,6 +316,7 @@ class World {
     expect(this.manager.turnLeftMs(roomId!)).toBe(expected.winner ? null : LIMITS.turnMs)
     this.rooms.get(roomId!)!.turnEndsAt = Date.now() + LIMITS.turnMs
     if (expected.winner) this.settle(roomId!)
+    if (expected.winner === 'draw') happened.drawn++
     happened.moved++
   }
 
@@ -339,6 +348,7 @@ class World {
     expect(this.manager.getState(roomId!)).toMatchObject({ currentTurn: room.firstTurn, winner: null, blackPiecesOut: 0, whitePiecesOut: 0 })
     expect(this.manager.turnLeftMs(roomId!)).toBe(LIMITS.turnMs)
     room.turnEndsAt = Date.now() + LIMITS.turnMs
+    this.skipAhead(roomId!)
     happened.rematched++
   }
 
@@ -422,7 +432,7 @@ class World {
 
   run(a: Action) {
     if (a.kind === 'wait') this.wait(a.ms)
-    else if (a.kind === 'create') this.create(this.choose(a, p => p.roomId === null), a.mode)
+    else if (a.kind === 'create') this.create(this.choose(a, p => p.roomId === null), a.mode, a.quiet)
     else if (a.kind === 'join') this.join(this.choose(a, p => p.roomId === null), a.room, a.key)
     else if (a.kind === 'move') this.move(this.choose(a, p => this.canResign(p) && this.manager.getState(p.roomId!)!.currentTurn === p.role), a.pick, a.isLegal)
     else if (a.kind === 'resign') this.resign(this.choose(a, p => this.canResign(p)))
@@ -452,7 +462,7 @@ test('部屋の操作をどんな順に行っても、席・勝敗・上限の�
     for (const person of world.people) world.leave(person, true)
     world.wait(10 * LIMITS.seatGraceMs)
     expect(world.manager.size).toBe(0)
-    for (const socketId of world.sockets) expect(world.manager.leave(socketId, false)).toBeNull()
+    expect((world.manager as unknown as { roomOfSocket: Map<string, string> }).roomOfSocket.size).toBe(0)
   }), { numRuns: 300 })
 
   const rare = Object.entries(happened).filter(([, count]) => count < 10)
