@@ -59,6 +59,9 @@ export function isValidDifficulty(diff: unknown): diff is Difficulty {
   return diff === 'easy' || diff === 'normal' || diff === 'hard' || diff === 'expert';
 }
 
+// 盤の外に落ちたコマの数（1色14個まで）
+const isPiecesOut = (count: unknown): boolean => Number.isInteger(count) && (count as number) >= 0 && (count as number) <= 14;
+
 // GameState検証
 export function isValidGameState(state: unknown): state is GameState {
   if (!state || typeof state !== 'object') return false;
@@ -83,8 +86,8 @@ export function isValidGameState(state: unknown): state is GameState {
   if (!isValidPieceColor(s.currentTurn)) return false;
 
   // 数値フィールド検証
-  if (typeof s.blackPiecesOut !== 'number' || s.blackPiecesOut < 0 || s.blackPiecesOut > 14) return false;
-  if (typeof s.whitePiecesOut !== 'number' || s.whitePiecesOut < 0 || s.whitePiecesOut > 14) return false;
+  if (!isPiecesOut(s.blackPiecesOut)) return false;
+  if (!isPiecesOut(s.whitePiecesOut)) return false;
 
   // gameMode検証
   if (!isValidGameMode(s.gameMode)) return false;
