@@ -23,6 +23,16 @@ test('案内の4ページを開いて戻れる。切り替えた言語は、行�
   await expect(page.getByRole('button', { name: 'Local Play' })).toBeVisible()
 })
 
+test('メニューを下へ送ってから開いても、案内は先頭から見える', async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 }) // メニューが収まらない大きさ
+  await page.goto('/')
+  for (const { ja, jaTitle } of PAGES) {
+    await press(page, ja)
+    await expect(page.getByRole('heading', { level: 1, name: jaTitle })).toBeInViewport({ ratio: 1 })
+    await press(page, '戻る')
+  }
+})
+
 for (const { page: name, jaTitle } of PAGES) {
   test(`?page=${name} で直接開け、戻った後に再読み込みするとメニューのまま`, async ({ page }) => {
     await page.goto(`/?page=${name}`)

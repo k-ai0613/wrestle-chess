@@ -15,21 +15,43 @@ const dialog = () => screen.queryByRole('dialog')
 const answer = (name: string) => press(name)
 
 describe('メニュー', () => {
-  test('言語を切り替えると、対局の画面まで同じ言語で表示される', async () => {
+  test('言語を切り替えると、対局の画面まで同じ言語で表示され、読み上げにも伝わる', async () => {
     openApp()
     expect(button('ローカル対戦')).toBeTruthy()
+    expect(document.documentElement.lang).toBe('ja')
     await press('EN')
     expect(hasButton('ローカル対戦')).toBe(false)
+    expect(document.documentElement.lang).toBe('en')
     await press('Local Play')
     expect(screen.getByText('Tap a piece')).toBeTruthy()
     await press('Menu')
     await press('JP')
     expect(button('ローカル対戦')).toBeTruthy()
+    expect(document.documentElement.lang).toBe('ja')
   })
 
   test('ブラウザが日本語でなければ、英語で始まる', () => {
     openApp('/', 'fr-FR')
     expect(button('Local Play')).toBeTruthy()
+    expect(document.documentElement.lang).toBe('en')
+  })
+
+  test('画面が替わると先頭から見せる。開いた直後は、再読み込みの前の位置に戻るのを妨げない', async () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockReturnValue()
+    openApp('/?page=about')
+    expect(scrollTo).not.toHaveBeenCalled()
+    await press('戻る')
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+  })
+
+  test('英語でも、進める先の数に合った言い方をする', async () => {
+    openApp('/', 'en-US')
+    await press('Local Play')
+    await tap(0, -3)
+    expect(movableCells()).toHaveLength(1)
+    expect(screen.getByText('1 move')).toBeTruthy()
+    await tap(2, -2)
+    expect(screen.getByText('3 moves')).toBeTruthy()
   })
 
   test.each([

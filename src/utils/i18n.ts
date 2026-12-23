@@ -27,6 +27,7 @@ interface Translations {
   youWin: string;
   cpuWins: string;
   cpuThinking: string;
+  move: string; // 進める先が1つのとき
   moves: string;
   tapPiece: string;
   room: string;
@@ -122,6 +123,7 @@ const translations: Record<Language, Translations> = {
     youWin: 'あなたの勝利！',
     cpuWins: 'CPUの勝利！',
     cpuThinking: 'CPU思考中...',
+    move: '手',
     moves: '手',
     tapPiece: 'コマをタップ',
     room: 'ルーム',
@@ -215,6 +217,7 @@ const translations: Record<Language, Translations> = {
     youWin: 'You Win!',
     cpuWins: 'CPU Wins!',
     cpuThinking: 'CPU thinking...',
+    move: 'move',
     moves: 'moves',
     tapPiece: 'Tap a piece',
     room: 'Room',

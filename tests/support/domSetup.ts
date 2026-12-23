@@ -6,6 +6,9 @@ const dialog = HTMLDialogElement.prototype
 dialog.showModal ??= function () { this.setAttribute('open', '') }
 dialog.close ??= function () { this.removeAttribute('open') }
 
+// これも jsdom に無い。表示の位置は E2E で確かめる
+window.scrollTo = () => {}
+
 // Testing Library は、止めた時計を jest の名前で進める。無いと、時計を止めたテストの操作が終わらない
 Object.assign(globalThis, { jest: { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) } })
 

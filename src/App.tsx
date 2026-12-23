@@ -1,4 +1,4 @@
-import { useState, useEffect, useEffectEvent, useCallback } from 'react';
+import { useState, useEffect, useEffectEvent, useCallback, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { HexBoard } from './components/HexBoard';
@@ -43,6 +43,15 @@ function App() {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [language, setLanguage] = useState<Language>(detectLanguage());
   const t = getTranslations(language);
+  useEffect(() => {
+    document.documentElement.lang = language; // 読み上げソフトは、これを見て読み方を選ぶ
+  }, [language]);
+  // 前の画面を下へ送っていても、次の画面は先頭から見せる
+  const shownMode = useRef(appPlayMode);
+  useEffect(() => {
+    if (shownMode.current !== appPlayMode) window.scrollTo(0, 0);
+    shownMode.current = appPlayMode;
+  }, [appPlayMode]);
 
   const {
     pieces,
@@ -411,7 +420,7 @@ function App() {
     : sending
     ? t.sending
     : selectedPieceIds.length > 0
-    ? (validMoves.length > 0 ? `${validMoves.length} ${t.moves}` : t.noTargets)
+    ? (validMoves.length > 0 ? `${validMoves.length} ${validMoves.length === 1 ? t.move : t.moves}` : t.noTargets)
     : winner
     ? (rematchOffered ? t.rematchOffered : canRematch ? t.rematchHint : '')
     : isPlayer
