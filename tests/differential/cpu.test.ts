@@ -3,8 +3,8 @@ import { expect, test, vi } from 'vitest'
 import type { GameMode, GameState, Piece, PieceColor } from '../../src/types'
 import { EMPTY_BOARD, evaluate, generateMoves, getBestMove, hasFive, play, toIndex, type Board, type Side } from '../../src/utils/aiUtils'
 import { addCoords } from '../../src/utils/hexUtils'
-import { applyMove } from '../../src/utils/gameRules'
-import { nextStates, placedState, playedGame } from '../support/boards'
+import { applyMove, createInitialGameState } from '../../src/utils/gameRules'
+import { boardOf, nextStates, placedState, playedGame } from '../support/boards'
 
 const toBoard = (pieces: Piece[], me: PieceColor): Board => {
   const board = EMPTY_BOARD.slice()
@@ -44,6 +44,16 @@ function naive(board: Board, side: Side, depth: number, mode: GameMode, quiet: n
 
 const quietMoves = fc.oneof(fc.constant(0), fc.integer({ min: 146, max: 149 }))
 
+// でたらめな局面にはほとんど出てこない形
+const lineup = (turn: PieceColor, black: number[][], white: number[][]): GameState =>
+  ({ ...createInitialGameState('lineup', turn), pieces: boardOf(black, white) })
+const RARE: [GameState, number][] = [
+  // 白が (-1,2) を上へ動かすと、黒を押して5個並べてしまう
+  [lineup('white', [[0, 0], [1, 0], [2, 0], [3, 0], [-1, 1]], [[-1, 2], [-1, 3]]), 0],
+  // 黒が (2,1) を (3,1) へ動かすと、白は動けるコマが無くなって引き分けになる
+  [lineup('black', [[3, 0], [4, -1], [2, 1]], [[4, 0]]), 0],
+]
+
 test.each([['normal', 2, 40], ['hard', 3, 6]] as const)('%s の CPU は、総当たりと同じ値の手を選ぶ', async (difficulty, maxDepth, numRuns) => {
   vi.spyOn(performance, 'now').mockReturnValue(0) // 時間切れにしない
   await fc.assert(fc.property(fc.oneof(placedState('wrestle', 9, 10), placedState('lineup', 3, 6)), quietMoves, (state, quiet) => {
@@ -67,5 +77,5 @@ test.each([['normal', 2, 40], ['hard', 3, 6]] as const)('%s の CPU は、総当
       expect(scored.find(s => s.key === chosenBoard)!.score).toBe(best)
       return
     }
-  }), { numRuns })
+  }), { numRuns, examples: RARE })
 })

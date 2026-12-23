@@ -60,11 +60,24 @@ test.each(SEARCHING)('%s: 次に相手が5個並べるなら、並べさせな�
   expect(move).toEqual({ pieceId: 'white-0', direction: { q: -1, r: 1 } })
 })
 
-test('時間が無くなったら、読み終えた深さの手を返す', () => {
-  // 最初の1回だけ0で、あとは制限時間の後になる時計
-  const now = vi.spyOn(performance, 'now').mockReturnValue(10_000).mockReturnValueOnce(0)
-  expect(isPushOut(getBestMove(PUSH_OUT, 'white', 'expert'), PUSH_OUT)).toBe(true)
-  expect(now.mock.calls.length).toBeLessThan(5)
+describe('制限時間', () => {
+  // 黒が10個いるので、1個落としても勝ちにはならず、2手先を読もうとする
+  const NOT_WINNING = boardOf(
+    [[4, 0], ...row(-4, 0, 1, 2, 3, 4), ...row(-3, 0, 1, 2, 3)],
+    [...row(0, 2, 3), ...row(4, -4, -3, -2, -1, 0), ...row(3, -3, -2)]
+  )
+
+  test('時間が無くなったら読むのをやめ、読み終えた深さの手を返す', () => {
+    // 読み始めは0で、次に見たときは制限時間を過ぎている時計
+    const now = vi.spyOn(performance, 'now').mockReturnValue(10_000).mockReturnValueOnce(0)
+    expect(isPushOut(getBestMove(NOT_WINNING, 'white', 'expert'), NOT_WINNING)).toBe(true)
+    expect(now).toHaveBeenCalledTimes(2)
+  })
+
+  test('時間切れでない失敗は、隠さずに伝える', () => {
+    vi.spyOn(performance, 'now').mockImplementation(() => { throw new Error('boom') }).mockReturnValueOnce(0)
+    expect(() => getBestMove(NOT_WINNING, 'white', 'normal')).toThrow('boom')
+  })
 })
 
 test('CPU は黒としても同じように指せる', () => {
