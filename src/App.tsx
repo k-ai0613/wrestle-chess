@@ -524,7 +524,7 @@ function App() {
           )}
           {statusText}
           {isOnline && turnEndsAt !== null && !winner && (
-            <TurnTimer endsAt={turnEndsAt} label={t.timeLeft} always={!seats[currentTurn].connected} />
+            <TurnTimer key={turnEndsAt} endsAt={turnEndsAt} label={t.timeLeft} always={!seats[currentTurn].connected} />
           )}
         </div>
 

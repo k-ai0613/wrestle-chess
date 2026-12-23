@@ -111,6 +111,27 @@ describe('決着', () => {
     expect(shows('黒が時間切れになりました')).toBe(true)
     expect(timer()).toBeNull()
   })
+
+  test('手番の相手の接続が切れているときは、1分より前でも残り時間を出す。1局目の最初の手は10分、その後は3分', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }) // 表示の更新を止め、手番が替わった瞬間の表示を見る
+    const { rival } = await startAsWhite()
+    expect(timer()).toBeNull()
+    rival.socket.disconnect()
+    await sees('相手の接続が切れています')
+    expect(timer()).toMatch(/^残り (10:00|9:59)$/)
+
+    const back = new Player()
+    await back.join(rival.room!.roomId, rival.room!.token)
+    await back.move(at(2, -2), at(2, -1))
+    await sees('あなたの番です')
+    expect(timer()).toBeNull()
+    await tap(-2, 2)
+    await tap(-2, 1)
+    await sees('相手の番です')
+    back.socket.disconnect()
+    await sees('相手の接続が切れています')
+    expect(timer()).toMatch(/^残り (3:00|2:59)$/)
+  })
 })
 
 describe('再戦', () => {
