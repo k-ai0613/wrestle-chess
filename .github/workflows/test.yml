@@ -1,0 +1,55 @@
+# push と PR のたびに、手元の npm run test:all と同じ検査を流す
+name: テスト
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+concurrency: # 同じブランチへ続けて push したら、古い実行は止める
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false # 1つ落ちても、残りの結果を見る
+      matrix:
+        include:
+          - name: 型・lint・ビルド
+            run: npm run lint && npm run typecheck:test && npm run check --prefix server && npm run build
+          - name: 単体・結合・プロパティ・差分
+            run: npm run test:coverage
+          - name: サーバー
+            run: npm test --prefix server
+          - name: E2E（Chromium とスマホの大きさ）
+            browser: chromium
+            run: npm run test:e2e -- --project=chromium --project=mobile --project=mobile-landscape
+          - name: E2E（Firefox）
+            browser: firefox
+            run: npm run test:e2e -- --project=firefox
+          - name: E2E（WebKit）
+            browser: webkit
+            run: npm run test:e2e -- --project=webkit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: '**/package-lock.json'
+      - run: npm ci && npm ci --prefix server
+      - if: matrix.browser
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: ${{ matrix.run }}
+      - if: failure() && matrix.browser
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.browser }}
+          path: test-results
+          retention-days: 7

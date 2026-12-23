@@ -14,16 +14,32 @@ npm run preview  # Preview production build
 npm run build:native  # Mobile web build -> dist-native/ (AdSense removed)
 npm run cap:sync      # build:native + cap sync (copy web assets into android/ ios/)
 npm run cap:android   # cap:sync + open Android Studio (cap:ios: macOS only)
-```
 
-Tests live in `server/` (Node's built-in runner) and cover the shared rules, the CPU and the online server:
-
-```bash
-npm ci --prefix server && npm test --prefix server
+npm ci --prefix server         # `server/` has its own dependencies (the tests need them too)
 npm start --prefix server      # online server on http://localhost:3001
+
+npm run test:all      # Every check below, plus lint, types and build. About 5 min, stops itself after 9
+npm test              # Vitest: unit, integration, property and differential tests
+npm test --prefix server       # Node's built-in runner: rules, CPU and the online server
+npm run test:e2e      # Playwright (once per machine: npx playwright install)
 ```
 
-Also run `npm run build`, `npm run lint` and `npm run check --prefix server`.
+## テストの決まり（2026-12-23 利用者の指示）
+
+機能の追加・変更と不具合の修正には、必ずテストを付ける。コミットの前に `npm run test:all` を通す。
+
+| 変更 | 必ず足すテスト |
+|---|---|
+| ルール・勝敗 | 単体＋プロパティ＋差分（`referenceRules.ts` も、本番のコードを写さずに直す） |
+| CPU | 単体＋差分 |
+| 画面・操作 | 部品の単体。主要な動線（対局の開始から決着まで・招待・復帰）なら E2E も |
+| 通信・部屋・席 | サーバーの結合（`server/tests/`）＋プロパティ（部屋の操作の順）＋画面と本物のサーバーの結合（`tests/integration/`）＋E2E |
+| 保存・入力の検証 | 単体＋プロパティ |
+| 不具合の修正 | 直す前に落ちる再現テスト（先に書く） |
+| 文言・見た目だけ | 足さない。今あるテストを通す |
+
+- 置き場所、書くときの注意、何をどのテストが確かめているかの表は `tests/README.md`。テストを足したら、その表も直す。
+- カバレッジの下限（`vitest.config.ts`）を下げるときと、今あるテストの期待値を変えるときは、理由をコミットメッセージに書く。
 
 ## Architecture
 

@@ -13,8 +13,11 @@
 npm ci
 npm run dev                                     # 画面 http://localhost:5173
 npm ci --prefix server && npm start --prefix server   # オンライン対戦サーバー http://localhost:3001
-npm test --prefix server                        # ルール・CPU・サーバーのテスト
+npx playwright install                          # ブラウザで動かすテストの準備（初回だけ）
+npm run test:all                                # すべてのテストと、型・lint・ビルド（約5分）
 ```
+
+テストの種類と、一部だけを流す方法は [tests/README.md](tests/README.md) にあります。push と PR のたびに、GitHub でも同じ検査が動きます。
 
 ## 公開
 
