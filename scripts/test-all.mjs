@@ -26,10 +26,12 @@ const run = command => new Promise(resolve => {
   })
 })
 
+let isStopped = false
 const timer = setTimeout(() => {
-  console.error(`${LIMIT_MS / 60_000}分を超えたので止めました`)
-  killAll()
-  process.exit(1)
+  isStopped = true
+  console.log(`${LIMIT_MS / 60_000}分を超えたので止めます`)
+  killAll() // 止まった検査は、途中までの出力を表示して FAIL になる
+  setTimeout(() => process.exit(1), 5_000)
 }, LIMIT_MS)
 process.on('SIGINT', () => { killAll(); process.exit(130) })
 
@@ -42,6 +44,7 @@ const groups = [
 ]
 let isOk = true
 for (const group of groups) {
+  if (isStopped) break
   const results = await Promise.all(group.map(run))
   isOk = results.every(Boolean) && isOk
 }

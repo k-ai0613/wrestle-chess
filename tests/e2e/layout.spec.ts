@@ -15,10 +15,10 @@ async function atEachSize(page: Page, isMobile: boolean, check: () => Promise<vo
   }
 }
 
-const overflowX = (page: Page) => page.evaluate(() => {
-  const { scrollWidth, clientWidth } = document.documentElement
-  return scrollWidth - clientWidth
-})
+// 横にはみ出した幅。中で送れる枠（overflow-auto）からはみ出した分は、ページの幅に出ないので、枠ごとにも見る
+const overflowX = (page: Page) => page.evaluate(() => Math.max(...[...document.querySelectorAll('*')]
+  .filter(el => el === document.documentElement || ['auto', 'scroll'].includes(getComputedStyle(el).overflowX))
+  .map(el => el.scrollWidth - el.clientWidth)))
 
 // 縦に送れる画面。横にはみ出さず、送ればすべてのボタンを押せる
 async function expectScrollable(page: Page) {

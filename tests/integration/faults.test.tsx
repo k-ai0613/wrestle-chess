@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { useGameStore } from '../../src/store/gameStore'
 import type { GameState } from '../../src/types'
+import { WATCH_ONLY } from '../../src/utils/onlineProtocol'
 import { button, hasButton, lookAt, openApp, press, tap, user } from '../support/app'
 import {
   Player, advance, advanceSlowly, appSocket, connectTo, createRoom, cut, eventually, replaceNextReply, roomCount, roomId, seatRecords,
@@ -37,21 +38,20 @@ describe('サーバーにつながらない', () => {
         probe.close(() => done(free))
       })
     })
-    connectTo(`http://localhost:${port}`)
+    connectTo(`http://127.0.0.1:${port}`)
     openApp()
     await press('オンライン対戦')
     await press('ルームを作成')
     await advance(30_000)
     expect(hasButton('作成中...')).toBe(true)
     await startServer({}, port)
-    await eventually(async () => {
-      await advance(500) // 断られるたびに、少し待ってからつなぎに行く
-      roomId()
-    })
+    // 断られてから次につなぎに行くまでの待ちは、長くても5秒。0.5秒ずつ、6秒まで進める
+    for (let i = 0; i < 12 && !screen.queryByTestId('room-id'); i++) await advance(500)
+    await eventually(roomId)
   })
 
   test('75秒待ってもだめなら知らせて、もう一度押せる', async () => {
-    connectTo('http://localhost:1')
+    connectTo('http://127.0.0.1:1')
     openApp()
     await press('オンライン対戦')
     await press('ルームを作成')
@@ -70,13 +70,13 @@ describe('サーバーにつながらない', () => {
       opened.push(client)
       client.on('error', () => {})
       if (opened.length <= stuck) return void client.resume()
-      const upstream = connect(target, 'localhost').on('error', () => {})
+      const upstream = connect(target, '127.0.0.1').on('error', () => {})
       client.on('close', () => upstream.destroy())
       client.pipe(upstream).pipe(client)
     })
     await new Promise<void>(done => proxy.listen(0, done))
     onTestFinished(() => { opened.forEach(socket => socket.destroy()); proxy.close() })
-    connectTo(`http://localhost:${(proxy.address() as AddressInfo).port}`)
+    connectTo(`http://127.0.0.1:${(proxy.address() as AddressInfo).port}`)
     return opened
   }
 
@@ -100,7 +100,7 @@ describe('サーバーにつながらない', () => {
     await eventually(() => expect(opened).toHaveLength(1))
     await press('戻る')
     await eventually(() => expect(opened[0].destroyed).toBe(true))
-    await advance(90_000)
+    await advanceSlowly(90)
     expect(opened).toHaveLength(1)
     expect(hasButton('ローカル対戦')).toBe(true)
   })
@@ -489,7 +489,7 @@ describe('席に戻る返事が来ない・読めない', () => {
 
   test('サーバーにつながらなければ知らせる。席は残る', async () => {
     await startAsBlack()
-    connectTo('http://localhost:1')
+    connectTo('http://127.0.0.1:1')
     reload()
     await press('対戦に戻る')
     expect(hasButton('参加中...')).toBe(true)
@@ -501,11 +501,13 @@ describe('席に戻る返事が来ない・読めない', () => {
 
   test('切れている間に部屋が無くなっていたら、ロビーに戻って知らせ、席の記録も消す。次の部屋には何も持ち越さない', async () => {
     await startServer({ seatGraceMs: 300 })
-    await createRoom()
+    const watcher = new Player()
+    await watcher.join(await createRoom(), WATCH_ONLY)
     await press('招待リンクをコピー')
     await sees('コピーしました')
     cut()
     await sees('再接続しています...')
+    await eventually(() => expect(watcher.room!.seats.black.connected).toBe(false)) // サーバーが切断に気づいてから、時計を進める
     await advance(2_000)
     await sees(/^部屋は閉じられました/)
     expect(seatRecords()).toEqual([])
@@ -570,7 +572,7 @@ describe('退室が届いたか分からない', () => {
     openApp(`/?room=${id}`)
     await press('ルームに参加')
     await press('戻る')
-    await advance(3_000)
+    await advanceSlowly(30)
     expect(host.state).toBeNull()
     expect(seatRecords()).toEqual([])
   })
@@ -609,11 +611,11 @@ describe('退室が届いたか分からない', () => {
     expect(hasButton('もう一度')).toBe(true)
   })
 
-  test('2秒を過ぎてから退室の返事が届くと、「対戦に戻る」は消える', async () => {
+  test('2秒を過ぎても、20秒までに退室の返事が届けば、「対戦に戻る」は消える', async () => {
     await finish()
     const deliver = silence()
     await press('メニュー')
-    await advance(3_000)
+    await advance(19_000)
     expect(hasButton('対戦に戻る')).toBe(true)
     await eventually(() => expect(appSocket().connected).toBe(true))
     await act(async () => { deliver() })

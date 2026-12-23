@@ -108,7 +108,7 @@ const quietMoves = fc.oneof(fc.constant(0), fc.integer({ min: 146, max: 149 }))
 const lineup = (turn: PieceColor, black: number[][], white: number[][]): GameState =>
   ({ ...createInitialGameState('lineup', turn), pieces: boardOf(black, white) })
 const RARE: [GameState, number][] = [
-  // 次の手で150手になる。押し出す手はちょうど0点、ほかの手は引き分けの -0 点で、どれを選んでも正しい
+  // 次の手で150手になる。2手先までなら、押し出す手はちょうど0点、ほかの手は引き分けの -0 点で、どれを選んでも正しい
   [{
     ...createInitialGameState('wrestle', 'black'), blackPiecesOut: 4, whitePiecesOut: 4,
     pieces: boardOf(

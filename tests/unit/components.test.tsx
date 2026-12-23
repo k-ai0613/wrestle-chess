@@ -49,6 +49,15 @@ describe('TurnTimer', () => {
     expect(shown()).toBe('残り 0:00')
   })
 
+  test('出たときに1分を切っていれば、すぐに出す。1秒に満たない分は切り上げ、0:00 は切れてから出す', () => {
+    open(30_400)
+    expect(shown()).toBe('残り 0:31')
+    wait(30_000)
+    expect(shown()).toBe('残り 0:01')
+    wait(500)
+    expect(shown()).toBe('残り 0:00')
+  })
+
   test('always なら、1分より前から分と秒で出す', () => {
     open(600_000, true)
     expect(shown()).toBe('残り 10:00')

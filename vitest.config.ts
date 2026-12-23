@@ -25,6 +25,7 @@ export default defineConfig({
     unstubEnvs: true,
     unstubGlobals: true,
     testTimeout: 20_000,
+    allowOnly: false, // 消し忘れた .only で、残りを飛ばしたまま通さない（1件だけ流すのは -t）
     coverage: {
       provider: 'v8',
       include: ['src/**/*.{ts,tsx}', 'server/src/{rooms,clientAddress}.ts'],

@@ -5,7 +5,7 @@ import { useGameStore } from '../../src/store/gameStore'
 import { createInitialPieces } from '../../src/utils/gameRules'
 import { button, hasButton, openApp, press, user } from '../support/app'
 import {
-  Player, advance, appSocket, createRoom, cut, eventually, roomCount, roomId, seatRecords, sees, startServer, stopClock,
+  Player, advance, advanceSlowly, appSocket, createRoom, cut, eventually, roomCount, roomId, seatRecords, sees, startServer, stopClock,
 } from '../support/online'
 
 vi.mock('socket.io-client', async original => (await import('../support/online')).tap(await original()))
@@ -98,13 +98,27 @@ describe('部屋を作る', () => {
   })
 
   test('作る返事が届く前に「戻る」を押しても、部屋は残らず、メニューのまま', async () => {
+    stopClock()
     await startServer()
     await openLobby()
     await press('ルームを作成')
     await press('戻る')
-    await eventually(async () => expect(await roomCount()).toBe(0))
+    await advanceSlowly(30)
+    expect(await roomCount()).toBe(0)
     expect(hasButton('ローカル対戦')).toBe(true)
     expect(seatRecords()).toEqual([])
+  })
+
+  test('待っている部屋は、作った人の接続が切れても10分残り、過ぎると閉じる', async () => {
+    stopClock()
+    await startServer()
+    const host = new Player()
+    await host.create()
+    host.socket.disconnect()
+    await advance(9 * 60_000 + 50_000)
+    expect(await roomCount()).toBe(1)
+    await advance(20_000)
+    expect(await roomCount()).toBe(0)
   })
 
   test('待っている間に電波が切れても、同じ部屋に戻り、相手が入れる', async () => {

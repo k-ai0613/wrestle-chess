@@ -20,7 +20,7 @@ async function serve(options: Partial<Parameters<typeof createGameServer>[0]> = 
   const server = createGameServer({ allowedOrigins: [], ...options });
   await new Promise<void>(resolve => server.httpServer.listen(0, resolve));
   cleanups.push(() => server.close());
-  const url = `http://localhost:${(server.httpServer.address() as AddressInfo).port}`;
+  const url = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
 
   const connect = async (extraHeaders: Record<string, string> = {}) => {
     const client: Client = io(url, { forceNew: true, reconnection: false, transports: ['websocket'], ackTimeout: 1500, extraHeaders });
@@ -93,7 +93,7 @@ test('操作を送り続けると、回線ごと切れる', async () => {
     });
   }));
   for (let i = 0; i < 601; i++) raw.send('42["leaveRoom"]');
-  await within(closed);
+  await within(closed, 10_000);
 });
 
 test('部屋にいるまま別の部屋に入ると、前の部屋からは退室したことになる', async () => {

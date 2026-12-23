@@ -22,7 +22,7 @@ async function serve(options: Partial<Options> = {}) {
   const server = createGameServer({ allowedOrigins: [], ...options });
   await new Promise<void>(resolve => server.httpServer.listen(0, resolve));
   cleanups.push(() => server.close());
-  const url = `http://localhost:${(server.httpServer.address() as AddressInfo).port}`;
+  const url = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
 
   const open = (extraHeaders: Record<string, string> = {}): Client => {
     const client: Client = io(url, { forceNew: true, reconnection: false, transports: ['websocket'], ackTimeout: 1500, extraHeaders });
@@ -392,6 +392,7 @@ test('同じ接続元からの操作と接続の数には、合計の上限が�
   for (const client of clients) {
     for (let i = 0; i < 60; i++) client.emit('joinRoom', 'AAAAAA', null, () => { answers++; });
   }
+  for (let i = 0; i < 50 && answers < 600; i++) await wait(100);
   await wait(300);
   assert.equal(answers, 600);
   // 部屋の作成も、入室と同じ合計に数える
@@ -513,7 +514,7 @@ test('操作の回数は区切りごとに戻り、つなぎ直しても戻ら�
     const client = await connect();
     // 切断されると、返事の無かった分にはエラーが渡る。サーバーの返事だけを数える
     for (let n = 0; n < 60; n++) client.timeout(1500).emit('joinRoom', 'AAAAAA', null, (err) => { if (!err) answers++; });
-    await wait(20);
+    for (let ms = 0; ms < 1000 && answers < Math.min(600, (i + 1) * 60); ms += 10) await wait(10);
     client.disconnect();
   }
   assert.equal(answers, 600);

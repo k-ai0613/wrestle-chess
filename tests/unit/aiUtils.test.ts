@@ -103,11 +103,27 @@ describe('制限時間', () => {
     [...row(0, 2, 3), ...row(4, -4, -3, -2, -1, 0), ...row(3, -3, -2)]
   )
 
-  test('時間が無くなったら読むのをやめ、読み終えた深さの手を返す', () => {
-    // 読み始めは0で、次に見たときは制限時間を過ぎている時計
-    const now = vi.spyOn(performance, 'now').mockReturnValue(10_000).mockReturnValueOnce(0)
-    expect(isPushOut(getBestMove(NOT_WINNING, 'white', 'expert'), NOT_WINNING)).toBe(true)
-    expect(now).toHaveBeenCalledTimes(2)
+  // 白が落とせる黒は (-4,0) と (4,-4)。1手先だけなら (4,-4) を落とすほうがよいが、(4,-2)(4,-3) に落とし返されて負ける
+  const TEMPTING = boardOf(
+    [[-4, 0], [4, -4], [4, -3], [4, -2], ...row(4, -3, -2, -1, 0), ...row(3, -1, 0)],
+    [...row(0, -3, -2), ...row(-4, 2, 3), [0, -1], [-1, -1], [1, -2], [0, -2], [-1, -2]]
+  )
+  const choose = (difficulty: Difficulty) => {
+    const move = getBestMove(TEMPTING, 'white', difficulty)!
+    return { from: TEMPTING.find(p => p.id === move.pieceId)!.position, direction: move.direction }
+  }
+  const BAIT = { from: { q: 2, r: -4 }, direction: RIGHT }
+
+  test('時間が足りれば、落とし返されて負ける手は選ばない', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+    expect(choose('normal')).not.toEqual(BAIT)
+  })
+
+  test('時間が無くなったらすぐに読むのをやめ、読み終えた深さで選ぶ。読みかけの深さの点は使わない', () => {
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 100)) // 見るたびに0.1秒進む時計。2手先の途中で0.7秒を過ぎる
+    expect(choose('expert')).toEqual(BAIT)
+    expect(now).toBeLessThanOrEqual(1_000)
   })
 
   test('時間切れでない失敗は、隠さずに伝える', () => {

@@ -14,7 +14,7 @@ export default defineConfig({
   testMatch: '*.spec.ts',
   outputDir: `test-results/${WEB_PORT}`,
   fullyParallel: true,
-  forbidOnly: Boolean(process.env.CI),
+  forbidOnly: true, // 1件だけ流すのは -g
   retries: 0, // 再試行で通すと、たまに起きる不具合を見逃す
   workers: process.env.CI ? 2 : 6,
   timeout: 45_000,

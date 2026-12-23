@@ -20,7 +20,7 @@ after(async () => {
 });
 
 async function connect(): Promise<Client> {
-  const client: Client = io(`http://localhost:${(server.httpServer.address() as AddressInfo).port}`, { forceNew: true });
+  const client: Client = io(`http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`, { forceNew: true });
   clients.push(client);
   await new Promise<void>(resolve => client.on('connect', resolve));
   return client;
