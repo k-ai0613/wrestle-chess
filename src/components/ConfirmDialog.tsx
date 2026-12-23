@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 
 interface ConfirmDialogProps {
   message: string;
@@ -12,7 +12,8 @@ interface ConfirmDialogProps {
 export function ConfirmDialog({ message, confirmLabel, cancelLabel, onConfirm, onCancel }: ConfirmDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
+  // 閉じるのは、画面から外れる前。後だと、キーボードの位置（フォーカス）が、開く前にいたボタンへ戻らない
+  useLayoutEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
     return () => dialog?.close();

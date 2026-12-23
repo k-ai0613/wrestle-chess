@@ -53,6 +53,7 @@ test('対局中のリセットは確認が出る。開いている間は盤に�
   await expect(dialog.getByRole('button', { name: '続ける' })).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
+  await expect(reset).toBeFocused()
 
   await reset.click()
   await expect(dialog).toBeVisible()
