@@ -16,6 +16,7 @@ vi.mock('socket.io-client', async original => (await import('../support/online')
 const game = () => useGameStore.getState()
 const shows = (text: string | RegExp) => screen.queryByText(text) !== null
 const alertText = () => screen.queryByRole('alert')?.textContent ?? null
+const at = (q: number, r: number) => ({ q, r })
 const answer = (name: string) =>
   act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name })) })
 const reload = () => {
@@ -539,13 +540,11 @@ describe('席に戻る返事が来ない・読めない', () => {
 
   test('戻る返事を待つ間に抜けると、遅れて届いた返事で対局画面に戻らない', async () => {
     await startAsBlack()
-    let deliver = () => {}
-    const socket = appSocket()
-    socket.once('connect', () => { deliver = silence({ socket }) })
+    const deliver = silenceNextConnection()
     cut()
     await sees('再接続しています...')
     await advance(2_000)
-    await eventually(() => expect(socket.connected).toBe(true))
+    await eventually(() => expect(appSocket().connected).toBe(true))
     await press('メニュー')
     await answer('抜ける')
     act(() => { deliver() })
@@ -577,6 +576,71 @@ describe('席に戻る返事が来ない・読めない', () => {
   })
 })
 
+// WebSocket が使えず HTTP でつないでいると、続けて送られた内容が、1つの応答にまとまって届く
+describe('席に着く返事と、その後の相手の手が、まとめて届く', () => {
+  const moveAndDeliver = async (rival: Player, deliver: () => void) => {
+    await rival.move(at(2, -2), at(2, -1))
+    await advance(0) // 画面の手前まで届くのを待つ
+    await act(async () => { deliver() })
+    await sees('あなたの番です')
+    expect(lookAt(2, -1).piece).toBe('black')
+    expect(screen.getByText('あなた:').nextElementSibling!.textContent).toBe('白')
+    await tap(-2, 2)
+    await tap(-2, 1)
+    await sees('相手の番です')
+    await eventually(() => expect(rival.state!.currentTurn).toBe('black'))
+  }
+
+  test('つなぎ直したとき、盤は新しいほうになり、続きを指せる', async () => {
+    const { rival } = await startAsWhite()
+    const deliver = silenceNextConnection()
+    cut()
+    await eventually(() => expect(rival.room!.seats.white.connected).toBe(false))
+    await advance(2_000)
+    await eventually(() => expect(rival.room!.seats.white.connected).toBe(true))
+    await moveAndDeliver(rival, deliver)
+  })
+
+  test('招待で初めて入ったとき、対局に入れる', async () => {
+    await startServer()
+    const host = new Player()
+    const { roomId: id } = await host.create()
+    openApp(`/?room=${id}`)
+    const deliver = silenceNextConnection()
+    await press('ルームに参加')
+    await eventually(() => expect(host.state).not.toBeNull())
+    await moveAndDeliver(host, deliver)
+  })
+
+  test('返事が読めなければ、続けて届いた盤面で対局の画面に移らず、知らせる', async () => {
+    await startServer()
+    const host = new Player()
+    const { roomId: id } = await host.create()
+    openApp(`/?room=${id}`)
+    const deliver = silenceNextConnection()
+    await press('ルームに参加')
+    await eventually(() => expect(host.state).not.toBeNull())
+    await host.move(at(2, -2), at(2, -1))
+    await advance(0)
+    replaceNextReply({ success: true })
+    await act(async () => { deliver() })
+    await eventually(() => expect(host.room!.seats.white.connected).toBe(false)) // 席だけを残して、つなぎ直した
+    await advance(2_000)
+    expect(alertText()).toBe(NOT_CONNECTED)
+    expect(hasButton('ルームに参加')).toBe(true)
+  })
+
+  test('「対戦に戻る」で戻ったとき、対局に入れる', async () => {
+    const { rival } = await startAsWhite()
+    reload()
+    await eventually(() => expect(rival.room!.seats.white.connected).toBe(false))
+    act(() => { fireEvent.click(button('対戦に戻る')) })
+    const deliver = silenceNextConnection()
+    await eventually(() => expect(rival.room!.seats.white.connected).toBe(true))
+    await moveAndDeliver(rival, deliver)
+  })
+})
+
 describe('退室が届いたか分からない', () => {
   const finish = async () => {
     const started = await startAsBlack()
@@ -602,9 +666,7 @@ describe('退室が届いたか分からない', () => {
     const host = new Player()
     const { roomId: id } = await host.create()
     openApp(`/?room=${id}`)
-    const socket = appSocket()
-    let deliver = () => {}
-    socket.once('connect', () => { deliver = silence({ socket }) })
+    const deliver = silenceNextConnection()
     await press('ルームに参加')
     await eventually(() => expect(host.state).not.toBeNull())
     await press('戻る')

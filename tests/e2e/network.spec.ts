@@ -94,6 +94,36 @@ test('WebSocket が使えない回線でも、HTTP だけで最後まで対戦�
   await expect(guest.getByText('黒が投了しました')).toBeVisible()
 })
 
+test('HTTP だけの回線で、参加の返事と始まった盤面が1つの応答で届いても、対局に入れる', async ({ page, newPlayer, browserName }) => {
+  test.skip(browserName === 'webkit' && process.platform === 'win32', 'Windows 版の WebKit は、断られても error を出さない')
+  const host = await newPlayer()
+  await host.goto('/')
+  await press(host, 'オンライン対戦')
+  await press(host, 'ルームを作成')
+  const id = await host.getByTestId('room-id').innerText()
+  await host.reload() // 部屋を作った人は、席を外している
+
+  await refuseWebSocket(page)
+  let polls = 0
+  let release = () => {}
+  const released = new Promise<void>(resolve => { release = resolve })
+  await page.route(/\/socket\.io\/.*sid=/, async route => {
+    // 参加の返事を受け取りに行く要求（2回目）を、対局が始まるまで待たせる
+    if (route.request().method() === 'GET' && ++polls === 2) await released
+    await route.continue()
+  })
+  await page.goto(`/?room=${id}`)
+  const joined = page.waitForResponse(res => Boolean(res.request().postData()?.includes('joinRoom')))
+  await press(page, 'ルームに参加')
+  await joined
+  await press(host, '対戦に戻る')
+  await expect(host.getByText('あなたの番です')).toBeVisible()
+  release()
+  await expect(page.getByText('相手の番です')).toBeVisible()
+  await move(host, [2, -2], [2, -1])
+  await expect(page.getByText('あなたの番です')).toBeVisible()
+})
+
 test('サーバーにつながらなければ、待っていることを伝え、75秒で知らせる。つながれば、もう一度押して作れる', async ({ page }) => {
   await page.clock.install()
   const network = await controlNetwork(page)

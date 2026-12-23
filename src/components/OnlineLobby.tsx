@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { isSeatUnsure, useOnlineStore } from '../store/onlineStore';
-import { createRoom } from '../services/socket';
+import { createRoom, type OnReply } from '../services/socket';
 import { enterRoom, joinWithSavedSeat } from '../hooks/useOnlineGame';
 import type { GameMode } from '../types';
 import type { OnlineErrorCode, RoomResponse } from '../utils/onlineProtocol';
@@ -60,21 +60,24 @@ export function OnlineLobby({
     setLoading(null);
   };
 
-  const run = async (kind: 'create' | 'join', request: Promise<RoomResponse>) => {
+  const run = (kind: 'create' | 'join', request: (onReply: OnReply) => Promise<void>) => {
     setLoading(kind);
     setError(null);
     setCopyResult(null);
     onNoticeRead();
-    const res = await request.catch(() => null);
-    if (isOpen.current) finish(res);
+    const settle = (res: RoomResponse | null) => {
+      if (isOpen.current) finish(res);
+    };
+    request(settle).catch(() => settle(null));
   };
 
   useEffect(() => {
     if (!resumeRoomId) return;
     let cancelled = false;
-    void joinWithSavedSeat(resumeRoomId).catch(() => null).then(res => {
+    const settle = (res: RoomResponse | null) => {
       if (!cancelled) finish(res);
-    });
+    };
+    joinWithSavedSeat(resumeRoomId, settle).catch(() => settle(null));
     return () => {
       cancelled = true;
     };
@@ -87,7 +90,7 @@ export function OnlineLobby({
       setError('INVALID_ROOM_ID');
       return;
     }
-    void run('join', joinWithSavedSeat(joinRoomId));
+    run('join', onReply => joinWithSavedSeat(joinRoomId, onReply));
   };
 
   const url = roomId && inviteUrl(roomId);
@@ -149,7 +152,7 @@ export function OnlineLobby({
           {playerColor === 'spectator' && connected && !seats.white.connected && (
             // 別の画面で先に開いていた席が空いたとき（招待リンクを開き直した場合など）
             <button
-              onClick={() => void run('join', joinWithSavedSeat(roomId))}
+              onClick={() => run('join', onReply => joinWithSavedSeat(roomId, onReply))}
               disabled={loading !== null}
               className="w-full py-2 bg-green-600 text-white text-sm font-bold rounded hover:bg-green-500 disabled:opacity-50"
             >
@@ -178,7 +181,7 @@ export function OnlineLobby({
               ))}
             </div>
             <button
-              onClick={() => void run('create', createRoom(gameMode))}
+              onClick={() => run('create', onReply => createRoom(gameMode, onReply))}
               disabled={loading !== null}
               className="w-full py-2 sm:py-3 bg-blue-600 text-white font-bold rounded hover:bg-blue-500 disabled:opacity-50"
             >

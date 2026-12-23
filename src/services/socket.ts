@@ -70,12 +70,26 @@ export async function connectedSocket(): Promise<GameSocket> {
 const checked = (res: RoomResponse): RoomResponse =>
   isValidRoomResponse(res) ? res : { success: false, error: 'INVALID_REQUEST' };
 
-export async function createRoom(gameMode: GameMode): Promise<RoomResponse> {
-  return checked(await (await connectedSocket()).timeout(RESPONSE_TIMEOUT_MS).emitWithAck('createRoom', gameMode));
+// 部屋の作成と入室の返事は、届いたその場で onReply に渡す。HTTP でつないでいると、返事と次の盤面が1つの応答で届く。
+// 返事を await で受けると、次の盤面より後に処理して、古い盤面で上書きしてしまう
+export type OnReply = (res: RoomResponse) => void;
+const waitReply = (send: (callback: (error: Error | null, res: RoomResponse) => void) => void, onReply: OnReply) =>
+  new Promise<void>((resolve, reject) => {
+    send((error, res) => {
+      if (error) return reject(error);
+      onReply(checked(res));
+      resolve();
+    });
+  });
+
+export async function createRoom(gameMode: GameMode, onReply: OnReply): Promise<void> {
+  const s = (await connectedSocket()).timeout(RESPONSE_TIMEOUT_MS);
+  await waitReply(callback => s.emit('createRoom', gameMode, callback), onReply);
 }
 
-export async function joinRoom(roomId: string, token: string): Promise<RoomResponse> {
-  return checked(await (await connectedSocket()).timeout(RESPONSE_TIMEOUT_MS).emitWithAck('joinRoom', roomId, token));
+export async function joinRoom(roomId: string, token: string, onReply: OnReply): Promise<void> {
+  const s = (await connectedSocket()).timeout(RESPONSE_TIMEOUT_MS);
+  await waitReply(callback => s.emit('joinRoom', roomId, token, callback), onReply);
 }
 
 // 手・投了・再戦の返事の形が合わなければ、返事が無かったのと同じに扱う

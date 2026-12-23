@@ -187,10 +187,12 @@ export function silence({ both = false, socket = appSocket() } = {}): () => void
   }
 }
 
-// 次につながった直後から、サーバーからの内容が届かない
-export const silenceNextConnection = () => {
+// 次につながった直後から、サーバーからの内容が届かない。戻り値を呼ぶと、まとめて届く
+export const silenceNextConnection = (): (() => void) => {
   const socket = appSocket()
-  socket.once('connect', () => { silence({ socket }) })
+  let deliver = () => {}
+  socket.once('connect', () => { deliver = silence({ socket }) })
+  return () => deliver()
 }
 
 // 次の返事の中身を差し替える（画面とサーバーの版がずれているとき）

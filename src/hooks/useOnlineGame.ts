@@ -1,7 +1,9 @@
 import { useEffect } from 'react';
 import type { GameState, HexCoord } from '../types';
 import { WATCH_ONLY, type ActionResponse, type RoomResponse } from '../utils/onlineProtocol';
-import { connectedSocket, dropConnection, getSocket, joinRoom, leaveRoom, reconnect, sendMove } from '../services/socket';
+import {
+  connectedSocket, dropConnection, getSocket, joinRoom, leaveRoom, reconnect, sendMove, type OnReply,
+} from '../services/socket';
 import { isSeatUnsure, useOnlineStore } from '../store/onlineStore';
 import { useGameStore } from '../store/gameStore';
 import { clearEntryLink } from '../utils/entryLink';
@@ -57,7 +59,7 @@ export function enterRoom(res: Extract<RoomResponse, { success: true }>, onGameS
 }
 
 // 部屋に入る。この端末に席の合言葉が残っていれば、その席に戻る
-export async function joinWithSavedSeat(roomId: string): Promise<RoomResponse> {
+export async function joinWithSavedSeat(roomId: string, onReply: OnReply): Promise<void> {
   const saved = loadSeat(roomId);
   const token = saved?.token ?? newToken();
   const request = { roomId, returning: saved !== null };
@@ -77,12 +79,13 @@ export async function joinWithSavedSeat(roomId: string): Promise<RoomResponse> {
     // 前からある記録も書き直し、先に抜けたときの退室の返事が後から届いても消えないようにする
     if (saved && !saved.isHeld) saveSeat(roomId, token);
     else holdSeat(roomId, token);
-    const res = await joinRoom(roomId, token);
-    if (!res.success) {
-      if (res.error === 'INVALID_REQUEST') keepSeatOnly();
-      else forgetSeat(roomId);
-    }
-    return res;
+    await joinRoom(roomId, token, res => {
+      if (!res.success) {
+        if (res.error === 'INVALID_REQUEST') keepSeatOnly();
+        else forgetSeat(roomId);
+      }
+      onReply(res);
+    });
   } catch (error) {
     keepSeatOnly();
     throw error;
@@ -159,23 +162,27 @@ export function useOnlineGame(
       onRoomLost(reason);
     };
 
-    const handleConnect = async () => {
+    const handleConnect = () => {
       // 電波の切り替わりなどで再接続したときは、合言葉で同じ席に戻る
       const { roomId, token } = useOnlineStore.getState();
       if (!roomId) return;
-      const res = await joinRoom(roomId, token ?? WATCH_ONLY).catch(() => null);
-      if (useOnlineStore.getState().roomId !== roomId) return;
-      if (res?.success) {
-        const { winner } = useGameStore.getState();
-        enterRoom(res, onGameStart);
-        // 決着か再戦の開始、再戦の申し込みが届いていたと分かったら、返事が無かったことはもう知らせない
-        const isOffered = res.rematch.some(color => color === res.color);
-        if (isOffered || useGameStore.getState().winner !== winner) update({ failed: null });
-      } else if (res?.error === 'INVALID_REQUEST') {
-        loseRoom('unreadable');
-        reconnect(); // 今の接続のままだと、ロビーでの次の操作が席の退室（負け）になる
-      } else if (res) loseRoom(res.error === 'ROOM_FULL' ? 'full' : 'closed');
-      else if (socket.connected) reconnect(); // 返事が無い。切れているなら、自動の再接続に任せる
+      const isHere = () => useOnlineStore.getState().roomId === roomId;
+      joinRoom(roomId, token ?? WATCH_ONLY, res => {
+        if (!isHere()) return;
+        if (res.success) {
+          const { winner } = useGameStore.getState();
+          enterRoom(res, onGameStart);
+          // 決着か再戦の開始、再戦の申し込みが届いていたと分かったら、返事が無かったことはもう知らせない
+          const isOffered = res.rematch.some(color => color === res.color);
+          if (isOffered || useGameStore.getState().winner !== winner) update({ failed: null });
+        } else if (res.error === 'INVALID_REQUEST') {
+          loseRoom('unreadable');
+          reconnect(); // 今の接続のままだと、ロビーでの次の操作が席の退室（負け）になる
+        } else loseRoom(res.error === 'ROOM_FULL' ? 'full' : 'closed');
+      }).catch(() => {
+        // 返事が無い。切れているなら、自動の再接続に任せる
+        if (isHere() && socket.connected) reconnect();
+      });
     };
 
     socket.on('connect', handleConnect);
@@ -185,7 +192,8 @@ export function useOnlineGame(
       if (reason === 'io server disconnect') loseRoom('takenOver');
     });
     socket.on('gameState', (state, turnLeftMs) => {
-      if (!showGameState(state, turnLeftMs)) return;
+      // 部屋に入っていないときに届くのは、入れなかった返事と一緒に届いた残り
+      if (!useOnlineStore.getState().roomId || !showGameState(state, turnLeftMs)) return;
       update({ failed: null, ...(state.winner ? {} : { rematch: [] }) });
       onGameStart();
     });
