@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core'
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { useGameStore } from '../../src/store/gameStore'
 import { createInitialPieces } from '../../src/utils/gameRules'
@@ -171,6 +171,36 @@ describe('部屋に入る', () => {
     await openLobby()
     await user.type(idInput(), 'a-b あc1!23xyz')
     expect(idInput().value).toBe('ABC123')
+  })
+
+  test.each([
+    ['アプリが共有する文', 'Wrestle Chess で対戦しよう。ルームID: ABC234'],
+    ['英語の共有の文', 'Play Wrestle Chess with me. Room ID: ABC234'],
+    ['文とリンク', 'Wrestle Chess で対戦しよう。ルームID: ABC234 https://example.com/?room=ABC234'],
+    ['招待リンク', 'https://example.com/game/?room=ABC234'],
+    ['前後に空白', '  ABC234 '],
+    ['間に記号', 'ABC-234'],
+    ['全角', 'ＡＢＣ２３４'],
+  ])('届いた招待をそのまま貼っても、IDだけが入る: %s', async (_name, text) => {
+    await openLobby()
+    await user.click(idInput())
+    await user.paste(text)
+    expect(idInput().value).toBe('ABC234')
+  })
+
+  test('日本語入力の変換中は書き換えず（文字が重なって入るので）、確定した文字からIDを取り出す', async () => {
+    await openLobby()
+    fireEvent.input(idInput(), { target: { value: 'ＡＢＣ２３４' }, isComposing: true })
+    expect(idInput().value).toBe('ＡＢＣ２３４')
+    fireEvent.compositionEnd(idInput())
+    expect(idInput().value).toBe('ABC234')
+  })
+
+  test('IDを打って Enter を押すと、参加する', async () => {
+    await startServer()
+    await openLobby()
+    await user.type(idInput(), 'ABC234{Enter}')
+    await sees('ルームが見つかりません')
   })
 
   test('IDが空なら、サーバーに聞かずに知らせる', async () => {

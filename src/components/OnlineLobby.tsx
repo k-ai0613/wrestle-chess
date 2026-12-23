@@ -4,8 +4,8 @@ import { createRoom } from '../services/socket';
 import { enterRoom, joinWithSavedSeat } from '../hooks/useOnlineGame';
 import type { GameMode } from '../types';
 import type { OnlineErrorCode, RoomResponse } from '../utils/onlineProtocol';
-import { inviteUrl } from '../utils/entryLink';
-import { sanitizeRoomId, isValidRoomId } from '../utils/validation';
+import { findRoomId, inviteUrl } from '../utils/entryLink';
+import { isValidRoomId } from '../utils/validation';
 import { getTranslations, type Language } from '../utils/i18n';
 
 interface OnlineLobbyProps {
@@ -189,26 +189,33 @@ export function OnlineLobby({
           <div className="border-t border-gray-700 my-4"></div>
 
           {/* ルーム参加 */}
-          <div>
+          <form onSubmit={(e) => {
+            e.preventDefault();
+            handleJoin();
+          }}>
             <h2 className="text-lg sm:text-xl text-white mb-3">{t.joinRoom}</h2>
             <input
               type="text"
               value={joinRoomId}
-              onChange={(e) => setJoinRoomId(sanitizeRoomId(e.target.value))}
+              onChange={(e) => {
+                // 日本語入力の変換中に書き換えると、文字が重なって入る
+                const { isComposing } = e.nativeEvent as InputEvent;
+                setJoinRoomId(isComposing ? e.target.value : findRoomId(e.target.value));
+              }}
+              onCompositionEnd={(e) => setJoinRoomId(findRoomId(e.currentTarget.value))}
               placeholder={t.enterRoomId}
               className="w-full p-2 sm:p-3 mb-3 bg-gray-700 text-white rounded font-mono text-center text-lg sm:text-xl"
-              maxLength={6}
               autoComplete="off"
               spellCheck={false}
             />
             <button
-              onClick={handleJoin}
+              type="submit"
               disabled={loading !== null}
               className="w-full py-2 sm:py-3 bg-green-600 text-white font-bold rounded hover:bg-green-500 disabled:opacity-50"
             >
               {loading === 'join' ? t.joining : t.joinRoom}
             </button>
-          </div>
+          </form>
 
           {loading && <p className="mt-3 text-gray-400 text-xs text-center">{t.slowServer}</p>}
         </div>

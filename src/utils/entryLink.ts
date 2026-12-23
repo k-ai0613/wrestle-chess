@@ -14,6 +14,13 @@ export function readEntryLink(): { page: InfoPage | null; roomId: string | null 
   };
 }
 
+// 打った文字か、貼られた招待（リンクと、共有した文）から、部屋のIDを取り出す
+export function findRoomId(text: string): string {
+  const typed = text.normalize('NFKC'); // 全角の文字も受け取る
+  const invited = /(?:[?&]room=|ID:\s*)([A-Z0-9]+)/i.exec(typed);
+  return sanitizeRoomId(invited ? invited[1] : typed);
+}
+
 // 使い終わったリンクの指定をアドレスから消す（再読み込みで同じ画面に戻らないように）
 export function clearEntryLink(): void {
   if (window.location.search) window.history.replaceState(null, '', window.location.pathname);

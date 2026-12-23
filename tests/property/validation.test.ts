@@ -1,7 +1,9 @@
 import * as fc from 'fast-check'
 import { expect, test } from 'vitest'
 import type { GameState } from '../../src/types'
+import { findRoomId } from '../../src/utils/entryLink'
 import { createInitialGameState } from '../../src/utils/gameRules'
+import { getTranslations } from '../../src/utils/i18n'
 import {
   isValidGameState, isValidHexCoord, isValidPiece, isValidRoomId, isValidRoomResponse, sanitizeRoomId,
 } from '../../src/utils/validation'
@@ -57,7 +59,23 @@ test('整えた部屋のIDは、空か正しい形になり、もう一度整え
     const id = sanitizeRoomId(input)
     expect(id === '' || isValidRoomId(id)).toBe(true)
     expect(sanitizeRoomId(id)).toBe(id)
+    const found = findRoomId(input)
+    expect(found === '' || isValidRoomId(found)).toBe(true)
+    expect(findRoomId(found)).toBe(found)
   }), { numRuns: 1000 })
+})
+
+test('アプリが渡す招待は、どの部屋でも、文だけ・リンクだけ・両方のどれを貼っても、そのIDになる', async () => {
+  const invite = fc.record({
+    id: fc.string({ unit: fc.constantFrom(...'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'), minLength: 6, maxLength: 6 }),
+    language: fc.constantFrom('ja', 'en'),
+    parts: fc.constantFrom(['text'], ['url'], ['text', 'url'], ['url', 'text']),
+    gap: fc.constantFrom(' ', '\n', '\r\n'),
+  })
+  await fc.assert(fc.property(invite, ({ id, language, parts, gap }) => {
+    const pieces = { text: `${getTranslations(language).inviteText} ${id}`, url: `https://example.com/?room=${id}` }
+    expect(findRoomId(parts.map(part => pieces[part as 'text' | 'url']).join(gap))).toBe(id)
+  }))
 })
 
 test('正しい形の部屋のIDは、整えても変わらない', async () => {
