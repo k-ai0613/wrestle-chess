@@ -60,7 +60,8 @@ export async function connectedSocket(): Promise<GameSocket> {
       resolve();
     };
     s.once('connect', onConnect);
-    s.connect();
+    // 自動でつなぎ直している途中なら、そのまま待つ。重ねて呼ぶと、二重の接続としてサーバーに切られることがある
+    if (!s.active) s.connect();
   });
   return s;
 }

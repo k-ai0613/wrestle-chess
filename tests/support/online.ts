@@ -171,7 +171,7 @@ export async function startAsWhite(limits = {}) {
 // 電波が切れた（画面はすぐ気づいて、自動でつなぎ直す）
 export const cut = () => { appSocket().io.engine.close() }
 
-// 無言で切れた。サーバーからの内容が届かなくなる（つなぎ直すと元に戻る）。戻り値を呼ぶと、届いていなかった分が届く。
+// 無言で切れた。サーバーからの内容が届かなくなる（つなぎ直すと元に戻る）。戻り値を呼ぶと、届いていなかった分がまとめて届き、元に戻る。
 // both なら、画面からの内容も、切ったことも、サーバーに届かない
 export function silence({ both = false, socket = appSocket() } = {}): () => void {
   const { transport } = socket.io.engine
@@ -180,7 +180,11 @@ export function silence({ both = false, socket = appSocket() } = {}): () => void
   const held: unknown[] = []
   transport.off('packet')
   transport.on('packet', packet => { held.push(packet) })
-  return () => held.forEach(packet => deliver.forEach(listener => (listener as (p: unknown) => void)(packet)))
+  return () => {
+    transport.off('packet')
+    deliver.forEach(listener => { transport.on('packet', listener) })
+    held.forEach(packet => deliver.forEach(listener => (listener as (p: unknown) => void)(packet)))
+  }
 }
 
 // 次につながった直後から、サーバーからの内容が届かない

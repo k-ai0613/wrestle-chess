@@ -62,6 +62,26 @@ describe('サーバーにつながらない', () => {
     expect((button('ルームを作成') as HTMLButtonElement).disabled).toBe(false)
   })
 
+  test('ロビーで電波が切れ、自動でつなぎ直している途中に押しても、部屋ができる', async () => {
+    await startServer()
+    openApp('/?room=ABC234')
+    await press('ルームに参加')
+    await sees('ルームが見つかりません')
+    const socket = appSocket()
+    let deliver: (() => void) | undefined
+    // 通信路は開いたが、つながったという返事は、まだ届いていない
+    socket.io.once('open', () => { deliver = silence({ socket }) })
+    cut()
+    await advance(2_000)
+    await eventually(() => expect(deliver).toBeDefined())
+    await act(async () => {
+      fireEvent.click(button('ルームを作成'))
+      deliver!()
+    })
+    await eventually(roomId)
+    expect(alertText()).toBeNull()
+  })
+
   // 最初の何本かは、つながっても何も返さない（電波の切り替わりで、無言のまま止まった接続）
   const startStuckServer = async (stuck: number) => {
     const target = await startServer()
