@@ -48,19 +48,22 @@ function store(seats: SavedSeat[]): void {
   }
 }
 
-function put(roomId: string, token: string, isHeld: boolean): void {
-  const seats: SavedSeat[] = [{ roomId, token, savedAt: Date.now(), isHeld }, ...load().filter(seat => seat.roomId !== roomId)];
+// 戻り値は、保存した時刻。どの画面が残した記録かを見分けるのに使う
+function put(roomId: string, token: string, isHeld: boolean): number {
+  const savedAt = Date.now();
+  const seats: SavedSeat[] = [{ roomId, token, savedAt, isHeld }, ...load().filter(seat => seat.roomId !== roomId)];
   const kept = [true, false].flatMap(held => seats.filter(seat => Boolean(seat.isHeld) === held).slice(0, MAX_SEATS));
   store(seats.filter(seat => kept.includes(seat)));
+  return savedAt;
 }
 
-export function saveSeat(roomId: string, token: string): void {
-  put(roomId, token, false);
+export function saveSeat(roomId: string, token: string): number {
+  return put(roomId, token, false);
 }
 
 // 入れるかどうか分からない部屋の合言葉。入れなかったときに古い席を失わないよう、入れた部屋とは別に残す
-export function holdSeat(roomId: string, token: string): void {
-  put(roomId, token, true);
+export function holdSeat(roomId: string, token: string): number {
+  return put(roomId, token, true);
 }
 
 // 退室したか、部屋が無くなったとき。savedAt を渡すと、その時に保存した記録だけを消す

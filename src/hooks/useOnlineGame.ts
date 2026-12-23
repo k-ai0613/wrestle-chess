@@ -17,6 +17,9 @@ export type RoomLostReason = 'closed' | 'takenOver' | 'full' | 'unreadable';
 // 返事を待っている入室。待っている間に画面を離れるときに、席を残すかどうかを決める
 let joining: { roomId: string; returning: boolean } | null = null;
 
+// この画面が最後に残した席の記録（保存した時刻で見分ける）。同じブラウザの別の画面が残した記録には触らない
+let ownSavedAt = 0;
+
 // 退室の返事を待っている席の記録（保存した時刻で見分ける）
 const leaving = new Set<number>();
 
@@ -49,8 +52,8 @@ export function enterRoom(res: Extract<RoomResponse, { success: true }>, onGameS
     seats: res.seats,
     rematch: res.rematch,
   });
-  if (res.token) saveSeat(res.roomId, res.token);
-  else forgetSeat(res.roomId);
+  if (res.token) ownSavedAt = saveSeat(res.roomId, res.token);
+  else forgetSeat(res.roomId, ownSavedAt);
   clearEntryLink();
   if (res.gameState) {
     showGameState(res.gameState, res.turnLeftMs);
@@ -77,8 +80,7 @@ export async function joinWithSavedSeat(roomId: string, onReply: OnReply): Promi
     await connectedSocket();
     // 入室の返事だけが届かずに切れても、もう一度入れば同じ席に戻れるよう、送る前に残しておく。
     // 前からある記録も書き直し、先に抜けたときの退室の返事が後から届いても消えないようにする
-    if (saved && !saved.isHeld) saveSeat(roomId, token);
-    else holdSeat(roomId, token);
+    ownSavedAt = saved && !saved.isHeld ? saveSeat(roomId, token) : holdSeat(roomId, token);
     await joinRoom(roomId, token, res => {
       if (!res.success) {
         if (res.error === 'INVALID_REQUEST') keepSeatOnly();
@@ -102,7 +104,8 @@ export function leaveOnlineRoom(isInProgress: boolean): void {
   // 席に戻る途中か、席に着けたか分からないままやめただけなら、負けにしない。接続は画面の後片付けで切り、席は残す
   if (request?.returning || isSeatUnsure(online)) return;
   const roomId = online.roomId ?? request?.roomId;
-  const seat = roomId ? loadSeat(roomId) : null;
+  const saved = roomId ? loadSeat(roomId) : null;
+  const seat = saved?.savedAt === ownSavedAt ? saved : null;
   if (!seat || isInProgress) {
     if (seat) forgetSeat(seat.roomId);
     void leaveRoom();
@@ -179,6 +182,9 @@ export function useOnlineGame(
       // 電波の切り替わりなどで再接続したときは、合言葉で同じ席に戻る
       const { roomId, token } = useOnlineStore.getState();
       if (!roomId) return;
+      // 切れている間に、同じブラウザの別の画面がこの席に戻っていたら、取り返さずに譲る
+      const saved = loadSeat(roomId);
+      if (token && saved && saved.savedAt !== ownSavedAt) return loseRoom('takenOver');
       const isHere = watchStay();
       joinRoom(roomId, token ?? WATCH_ONLY, res => {
         if (!isHere()) return;
