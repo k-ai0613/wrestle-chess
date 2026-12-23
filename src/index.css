@@ -1,4 +1,5 @@
-@import "tailwindcss";
+/* class 名は src の中だけから拾う。フォルダ全体から拾うと、テストや文書の語で、使わない CSS が増える */
+@import "tailwindcss" source("./");
 
 body {
   margin: 0;
