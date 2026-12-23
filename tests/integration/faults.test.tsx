@@ -459,6 +459,22 @@ describe('対局中の返事が来ない', () => {
     await sees('相手の番です')
   })
 
+  test('再戦の申し込みが届く前に、席を別の画面に譲ったら、次に入る部屋に、返事が無かったという知らせを持ち越さない', async () => {
+    const { id, rival } = await startAsBlack()
+    await rival.act('resign')
+    await sees('黒の勝利！')
+    const [{ token }] = seatRecords()
+    Object.assign(appSocket().io.engine.transport, { doWrite: () => {} })
+    await press('もう一度')
+    await new Player().join(id, token)
+    await sees('同じ対戦を別の画面で開いたため、この画面の接続を終わりました')
+    const { roomId: next } = await new Player().create()
+    await user.type(screen.getByPlaceholderText('ルームIDを入力'), next)
+    await press('ルームに参加')
+    await sees('相手の番です')
+    expect(alertText()).toBeNull()
+  })
+
   test('返事の形が違う手は、通ったか分からないものとして知らせる', async () => {
     await startAsBlack()
     await tap(2, -2)
@@ -745,6 +761,53 @@ describe('退室が届いたか分からない', () => {
     await act(async () => { deliver() })
     await eventually(() => expect(hasButton('対戦に戻る')).toBe(false))
     expect(seatRecords()).toEqual([])
+  })
+
+  test.each([
+    ['再戦の申し込みの返事', async () => {
+      silence({ both: true })
+      await press('もう一度')
+    }],
+    ['席に戻る返事', async () => {
+      const socket = appSocket()
+      socket.once('connect', () => { silence({ both: true, socket }) })
+      cut()
+      await sees('再接続しています...')
+      await advance(2_000)
+      await eventually(() => expect(socket.connected).toBe(true))
+    }],
+  ])('%sを待つ間に抜けて同じ部屋に戻ると、前の返事が時間切れになっても、今の接続は切れず、知らせも出ない', async (_name, wait) => {
+    await finish()
+    await wait()
+    await press('メニュー')
+    await advance(2_100)
+    await press('対戦に戻る')
+    await sees('黒の勝利！')
+    const onDisconnect = vi.fn()
+    appSocket().on('disconnect', onDisconnect)
+    await press('もう一度')
+    await eventually(() => button('相手の返事を待っています'))
+    await advanceSlowly(10)
+    expect(onDisconnect).not.toHaveBeenCalled()
+    expect(alertText()).toBeNull()
+  })
+
+  test('手の返事を待つ間に抜けて、同じ部屋を観戦で開いても、前の返事の時間切れで、今の接続は切れず、知らせも出ない', async () => {
+    const { id } = await startAsBlack()
+    silence({ both: true })
+    await tap(2, -2)
+    await tap(2, -1)
+    await press('メニュー')
+    await answer('抜ける')
+    await press('オンライン対戦')
+    await user.type(screen.getByPlaceholderText('ルームIDを入力'), id)
+    await press('ルームに参加')
+    await eventually(() => expect(screen.getAllByText('観戦')).toHaveLength(2))
+    const onDisconnect = vi.fn()
+    appSocket().on('disconnect', onDisconnect)
+    await advanceSlowly(6)
+    expect(onDisconnect).not.toHaveBeenCalled()
+    expect(alertText()).toBeNull()
   })
 
   test('端末が眠っていて接続がもう切れているときは、退室が届いたことにしない', async () => {

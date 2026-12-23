@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import type { GameState, HexCoord } from '../types';
 import { WATCH_ONLY, type ActionResponse, type RoomResponse } from '../utils/onlineProtocol';
 import {
-  connectedSocket, dropConnection, getSocket, joinRoom, leaveRoom, reconnect, sendMove, type OnReply,
+  connectedSocket, currentSocket, dropConnection, getSocket, joinRoom, leaveRoom, reconnect, sendMove, type OnReply,
 } from '../services/socket';
 import { isSeatUnsure, useOnlineStore } from '../store/onlineStore';
 import { useGameStore } from '../store/gameStore';
@@ -123,25 +123,34 @@ export function leaveOnlineRoom(isInProgress: boolean): void {
   });
 }
 
+// 返事を待つ間に、部屋を出ていないか。同じ部屋に入り直していても、前の返事で今の接続を切らないよう、接続も比べる
+function watchStay(): () => boolean {
+  const { roomId } = useOnlineStore.getState();
+  const socket = currentSocket();
+  return () => useOnlineStore.getState().roomId === roomId && currentSocket() === socket;
+}
+
 // 盤面はサーバーの判定を待って更新する。返事が無いか断られたら、つなぎ直して最新の盤面に合わせる
 export async function submitMove(pieceId: string, to: HexCoord): Promise<void> {
-  const { roomId, update } = useOnlineStore.getState();
+  const { update } = useOnlineStore.getState();
+  const isHere = watchStay();
   update({ sending: true, failed: null });
   const ok = await sendMove(pieceId, to).then(res => res.success, () => false);
-  if (useOnlineStore.getState().roomId !== roomId) return;
+  if (!isHere()) return;
   update({ sending: false, failed: ok ? null : 'move' });
   if (!ok) reconnect();
 }
 
 // 投了と、再戦の申し込み。返事が無いか断られたら、つなぎ直して最新の状態に合わせる
 export async function submitAction(send: () => Promise<ActionResponse>): Promise<void> {
-  const { roomId, update } = useOnlineStore.getState();
+  const { update } = useOnlineStore.getState();
   const { winner } = useGameStore.getState();
+  const isHere = watchStay();
   update({ failed: null });
   const ok = await send().then(res => res.success, () => false);
-  const { roomId: current, seats } = useOnlineStore.getState();
-  if (ok || current !== roomId) return;
+  if (ok || !isHere()) return;
   // 先に決着したか、相手が退室していて断られたなら、その結果がもう画面に出ている
+  const { seats } = useOnlineStore.getState();
   if (useGameStore.getState().winner !== winner || seats.black.left || seats.white.left) return;
   update({ failed: 'action' });
   reconnect();
@@ -170,7 +179,7 @@ export function useOnlineGame(
       // 電波の切り替わりなどで再接続したときは、合言葉で同じ席に戻る
       const { roomId, token } = useOnlineStore.getState();
       if (!roomId) return;
-      const isHere = () => useOnlineStore.getState().roomId === roomId;
+      const isHere = watchStay();
       joinRoom(roomId, token ?? WATCH_ONLY, res => {
         if (!isHere()) return;
         if (res.success) {

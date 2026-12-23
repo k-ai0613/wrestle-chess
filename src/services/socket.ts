@@ -26,6 +26,7 @@ const PLAY_TIMEOUT_MS = 5_000;
 const LEAVE_TIMEOUT_MS = 20_000;
 
 let socket: GameSocket | null = null;
+export const currentSocket = (): GameSocket | null => socket;
 
 export function getSocket(): GameSocket {
   if (socket) return socket;
