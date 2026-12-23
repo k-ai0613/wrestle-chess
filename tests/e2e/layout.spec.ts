@@ -1,0 +1,111 @@
+import type { Page } from '@playwright/test'
+import { shortestWin } from '../support/golden'
+import { cell, expect, movableCells, playGame, press, startMatch, test } from './fixtures'
+
+// 小さいスマホの縦と横、タブレット、PC。スマホの設定で動かすときは、その端末の大きさだけを見る
+const SIZES = [[320, 568], [568, 320], [768, 1024], [1280, 720]]
+
+async function atEachSize(page: Page, isMobile: boolean, check: () => Promise<void>) {
+  if (isMobile) return check()
+  for (const [width, height] of SIZES) {
+    await test.step(`${width}×${height}`, async () => {
+      await page.setViewportSize({ width, height })
+      await check()
+    })
+  }
+}
+
+const overflowX = (page: Page) => page.evaluate(() => {
+  const { scrollWidth, clientWidth } = document.documentElement
+  return scrollWidth - clientWidth
+})
+
+// 縦に送れる画面。横にはみ出さず、送ればすべてのボタンを押せる
+async function expectScrollable(page: Page) {
+  expect(await overflowX(page)).toBeLessThanOrEqual(0)
+  for (const button of await page.getByRole('button').all()) await button.click({ trial: true })
+}
+
+// 対局の画面は送れない。盤の61マスとすべてのボタンが画面の中にあり、何にも隠れていない
+async function expectAllReachable(page: Page, targets = '.hex-cell, button') {
+  expect(await overflowX(page)).toBeLessThanOrEqual(0)
+  await expect.poll(() => page.locator(targets).evaluateAll(elements => elements.flatMap((el, i) => {
+    const { left, top, right, bottom } = el.getBoundingClientRect()
+    const isInside = left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight
+    const isOnTop = el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+    const isLarge = Math.min(right - left, bottom - top) >= 24 // 指で押し分けられる大きさ
+    return isInside && isOnTop && isLarge ? [] : [`${i} ${el.textContent} ${JSON.stringify({ isInside, isOnTop, isLarge })}`]
+  }))).toEqual([])
+}
+
+const openLocal = async (page: Page) => {
+  await page.goto('/')
+  await press(page, 'ローカル対戦')
+}
+
+test('メニュー・難易度・ロビー・待っている部屋は、横にはみ出さず、すべてのボタンを押せる', async ({ page, isMobile }) => {
+  await page.goto('/')
+  await atEachSize(page, isMobile, () => expectScrollable(page))
+  await press(page, 'CPU対戦')
+  await atEachSize(page, isMobile, () => expectScrollable(page))
+  await press(page, '戻る')
+  await press(page, 'オンライン対戦')
+  await atEachSize(page, isMobile, () => expectScrollable(page))
+  await press(page, 'ルームを作成')
+  await expect(page.getByTestId('room-id')).toBeVisible()
+  await atEachSize(page, isMobile, () => expectScrollable(page))
+})
+
+for (const locale of ['ja-JP', 'en-US']) {
+  test(`案内のページは、横にはみ出さない（${locale}）`, async ({ newPlayer, isMobile }) => {
+    const page = await newPlayer({ locale })
+    for (const name of ['howtoplay', 'about', 'contact', 'privacy']) {
+      await page.goto(`/?page=${name}`)
+      await atEachSize(page, isMobile, () => expectScrollable(page))
+    }
+  })
+}
+
+test('対局中も決着した後も、盤とボタンがすべて画面の中にある', async ({ page, isMobile }) => {
+  await openLocal(page)
+  await atEachSize(page, isMobile, () => expectAllReachable(page))
+  await press(page, '整列')
+  await playGame(shortestWin('lineup'), page)
+  await expect(page.getByText('黒の勝利！')).toBeVisible()
+  await atEachSize(page, isMobile, () => expectAllReachable(page))
+})
+
+test('オンラインの結果と再戦の案内が、文の長い英語でも、画面の中にある', async ({ page, newPlayer, isMobile }) => {
+  const guest = await newPlayer()
+  await startMatch(page, guest)
+  await press(page, '投了')
+  await page.getByRole('dialog').getByRole('button', { name: '投了' }).click()
+  await expect(guest.getByText('黒が投了しました')).toBeVisible()
+  await atEachSize(guest, isMobile, () => expectAllReachable(guest))
+
+  // 言語は対局中には変えられないので、英語の人を観戦で入れる
+  const watcher = await newPlayer({ locale: 'en-US' })
+  await watcher.goto(`/?room=${await page.locator('.font-mono').first().innerText()}`)
+  await press(watcher, 'Join Room')
+  await expect(watcher.getByText('Black resigned')).toBeVisible()
+  await atEachSize(watcher, isMobile, () => expectAllReachable(watcher))
+})
+
+test('確認の小窓が、画面の中に出る', async ({ page, isMobile }) => {
+  await openLocal(page)
+  await cell(page, 2, -2).click()
+  await movableCells(page).first().click()
+  await press(page, 'メニュー')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await atEachSize(page, isMobile, () => expectAllReachable(page, 'dialog, dialog button'))
+})
+
+test('指で触れて、選んで動かせる', async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, 'スマホの設定のときだけ')
+  await openLocal(page)
+  await cell(page, 2, -2).tap()
+  await expect(movableCells(page)).toHaveCount(3)
+  await cell(page, 2, -1).tap()
+  await cell(page, 0, 2).tap()
+  await expect(movableCells(page)).toHaveCount(3)
+})

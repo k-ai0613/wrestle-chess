@@ -5,6 +5,9 @@ import { defineConfig, devices } from '@playwright/test'
 const WEB_PORT = Number(process.env.E2E_PORT ?? 4317)
 const GAME_PORT = WEB_PORT + 1
 const OUT_DIR = `dist-e2e/${WEB_PORT}`
+// localhost だと、待ち受けが IPv6 だけになり、IPv4 を試したブラウザ（Firefox）がたまに断られる
+const WEB_URL = `http://127.0.0.1:${WEB_PORT}`
+const GAME_URL = `http://127.0.0.1:${GAME_PORT}`
 
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -17,7 +20,7 @@ export default defineConfig({
   timeout: 45_000,
   globalTimeout: 9 * 60_000,
   reporter: [['list']],
-  use: { baseURL: `http://localhost:${WEB_PORT}`, locale: 'ja-JP', trace: 'retain-on-failure' },
+  use: { baseURL: WEB_URL, locale: 'ja-JP', trace: 'retain-on-failure' },
   projects: [
     { name: 'chromium', use: devices['Desktop Chrome'] },
     { name: 'firefox', use: devices['Desktop Firefox'] },
@@ -27,15 +30,15 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `npx vite build --outDir ${OUT_DIR} && npx vite preview --outDir ${OUT_DIR} --port ${WEB_PORT} --strictPort`,
-      url: `http://localhost:${WEB_PORT}`,
-      env: { VITE_SERVER_URL: `http://localhost:${GAME_PORT}` },
+      command: `npx vite build --outDir ${OUT_DIR} && npx vite preview --outDir ${OUT_DIR} --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
+      url: WEB_URL,
+      env: { VITE_SERVER_URL: GAME_URL },
       reuseExistingServer: false,
       timeout: 90_000,
     },
     {
       command: 'npx --prefix server tsx tests/e2e/gameServer.ts',
-      url: `http://localhost:${GAME_PORT}/health`,
+      url: `${GAME_URL}/health`,
       env: { GAME_PORT: String(GAME_PORT) },
       reuseExistingServer: false,
       timeout: 30_000,

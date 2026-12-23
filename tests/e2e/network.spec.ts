@@ -1,0 +1,111 @@
+import type { Page, WebSocketRoute } from '@playwright/test'
+import { expect, expectBoard, move, press, readBoard, startMatch, test } from './fixtures'
+
+// 対戦サーバーとの通信を操る。画面は WebSocket が駄目なら HTTP でつなぐので、切るときは両方を止める。
+// 切れている間に始めた WebSocket は、電波が無いときと同じように、戻るまで待たせる
+async function controlNetwork(page: Page) {
+  let isDown = false
+  let hidesNextReply = false
+  let waiting: (() => void)[] = []
+  const open = new Set<WebSocketRoute>()
+  await page.route(/\/socket\.io\//, route => (isDown ? route.abort() : route.continue()))
+  await page.routeWebSocket(/\/socket\.io\//, async ws => {
+    if (isDown) await new Promise<void>(resolve => { waiting.push(resolve) })
+    const server = ws.connectToServer()
+    open.add(ws).add(server)
+    server.onMessage(message => {
+      const isReply = message.toString().startsWith('43') // 送った操作への返事
+      if (isReply && hidesNextReply) hidesNextReply = false
+      else ws.send(message)
+    })
+  })
+  return {
+    async cut() {
+      isDown = true
+      await Promise.all([...open].map(ws => ws.close()))
+      open.clear()
+    },
+    restore() {
+      isDown = false
+      for (const resume of waiting) resume()
+      waiting = []
+    },
+    hideNextReply: () => { hidesNextReply = true },
+  }
+}
+
+// WebSocket だけが断られる回線にする。本物のサーバーの、受け付けない場所へつながせて、本当に断らせる
+const refuseWebSocket = (page: Page) => page.addInitScript(() => {
+  window.WebSocket = new Proxy(WebSocket, {
+    construct: (Target, [url, protocols]) => new Target(String(url).replace('/socket.io/', '/refused/'), protocols),
+  })
+})
+
+const RECOVERY = { timeout: 15_000 } // つなぎ直しは、間隔を空けて何度か試す
+
+test('通信が切れると両方に知らせ、戻れば自動で続きになる。切れている間の相手の手も映る', async ({ page, newPlayer }) => {
+  const network = await controlNetwork(page)
+  const guest = await newPlayer()
+  await startMatch(page, guest)
+  await move(page, [2, -2], [2, -1])
+  await expect(guest.getByText('あなたの番です')).toBeVisible()
+
+  await network.cut()
+  await expect(page.getByText('再接続しています...')).toBeVisible()
+  await expect(guest.getByText('相手の接続が切れています')).toBeVisible()
+  await move(guest, [0, 2], [0, 1])
+  await expect(guest.getByText('相手の番です')).toBeVisible()
+
+  network.restore()
+  await expect(page.getByText('再接続しています...')).toBeHidden(RECOVERY)
+  await expectBoard(page, await readBoard(guest))
+  await expect(guest.getByText('相手の接続が切れています')).toBeHidden()
+  await move(page, [2, -1], [2, 0])
+  await expect(guest.getByText('あなたの番です')).toBeVisible()
+})
+
+test('手は届いて返事だけが無いときは、知らせてつなぎ直し、指した手が入った盤になる', async ({ page, newPlayer }) => {
+  const network = await controlNetwork(page)
+  const guest = await newPlayer()
+  await startMatch(page, guest)
+  network.hideNextReply()
+  await move(page, [2, -2], [2, -1])
+  await expect(page.getByRole('alert')).toHaveText('指した手を確認できませんでした。最新の盤面で確かめてください', RECOVERY)
+  await expect(page.getByText('相手の番です')).toBeVisible(RECOVERY)
+  await expectBoard(page, await readBoard(guest))
+  await move(guest, [0, 2], [0, 1])
+  await expect(page.getByText('あなたの番です')).toBeVisible()
+  await expect(page.getByRole('alert')).toBeHidden()
+})
+
+test('WebSocket が使えない回線でも、HTTP だけで最後まで対戦できる', async ({ page, newPlayer, browserName }) => {
+  // 仕様では error と close が続けて出て、error で HTTP に切り替わる
+  test.skip(browserName === 'webkit' && process.platform === 'win32', 'Windows 版の WebKit は、断られても error を出さない')
+  const guest = await newPlayer()
+  for (const player of [page, guest]) await refuseWebSocket(player)
+  await startMatch(page, guest)
+  await move(page, [2, -2], [2, -1])
+  await expect(guest.getByText('あなたの番です')).toBeVisible()
+  await move(guest, [0, 2], [0, 1])
+  await expect(page.getByText('あなたの番です')).toBeVisible()
+  expect(await readBoard(page)).toBe(await readBoard(guest))
+  await press(page, '投了')
+  await page.getByRole('dialog').getByRole('button', { name: '投了' }).click()
+  await expect(guest.getByText('黒が投了しました')).toBeVisible()
+})
+
+test('サーバーにつながらなければ、待っていることを伝え、75秒で知らせる。つながれば、もう一度押して作れる', async ({ page }) => {
+  await page.clock.install()
+  const network = await controlNetwork(page)
+  await network.cut()
+  await page.goto('/')
+  await press(page, 'オンライン対戦')
+  await press(page, 'ルームを作成')
+  await expect(page.getByText('サーバーの準備に1分ほどかかることがあります')).toBeVisible()
+  await expect(page.getByRole('alert')).toBeHidden()
+  await page.clock.fastForward(75_000)
+  await expect(page.getByRole('alert')).toHaveText('接続できませんでした。時間をおいて試してください')
+  network.restore()
+  await press(page, 'ルームを作成')
+  await expect(page.getByTestId('room-id')).toBeVisible(RECOVERY)
+})
