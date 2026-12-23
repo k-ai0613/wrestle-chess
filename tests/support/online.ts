@@ -17,7 +17,8 @@ type ClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>
 type Joined = Extract<RoomResponse, { success: true }>
 
 let library: ClientLibrary
-let url = ''
+let url = '' // 画面の接続先
+let server = '' // 動いている対戦サーバー
 const appSockets: ClientSocket[] = []
 
 // 画面の接続先を、テストのサーバーに向ける。画面が作った接続は appSocket() で取り出せる
@@ -38,9 +39,13 @@ export const connectTo = (address: string) => { url = address }
 export async function startServer(limits: Omit<Parameters<typeof createGameServer>[0], 'allowedOrigins'> = {}, port = 0) {
   const { httpServer, close } = createGameServer({ allowedOrigins: [], ...limits })
   await new Promise<void>(done => httpServer.listen(port, done))
-  onTestFinished(close)
   const opened = (httpServer.address() as AddressInfo).port
-  connectTo(`http://localhost:${opened}`)
+  server = `http://localhost:${opened}`
+  connectTo(server)
+  onTestFinished(() => {
+    server = ''
+    return close()
+  })
   return opened
 }
 
@@ -54,23 +59,41 @@ Object.assign(timers, {
 export const stopClock = () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
 }
-export const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
-
-// 時計を1秒ずつ進め、そのたびにサーバーとの往復を1回待つ。「つなぎ直さない」のように、起きないことを確かめるときに使う
-// （一度に進めると、起きるはずのことも、通信が済む前に時間切れになって起きない）
-export async function advanceSlowly(seconds: number) {
-  for (let i = 0; i < seconds; i++) {
-    await advance(1_000)
-    await roomCount()
-  }
-}
 
 export const roomCount = async (): Promise<number> => {
-  const res = await fetch(`${url}/health`)
+  const res = await fetch(`${server}/health`)
   return ((await res.json()) as { rooms: number }).rooms
 }
 
-export const eventually = <T>(check: () => T | Promise<T>) => vi.waitFor(check, { timeout: 5_000, interval: 10 })
+// 時計を進める。前後に、送ったものが届くのを待つ（サーバーと3往復する間に、先に送ったものは届いている）。
+// 待たないと、切れたことに相手が気づくのが時計を進めた後になるなど、PCの速さで結果が変わる。
+// 45秒以上を一度に進めると、生存確認（ping）が間に合わずに接続が切れる。長く進めるときは advanceSlowly を使う
+export async function advance(ms: number) {
+  const settle = async () => { for (let i = 0; server && i < 3; i++) await roomCount() }
+  await settle()
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await settle()
+}
+
+// 時計を1秒ずつ進める。通信の往復を挟んで続くこと（つなぎ直しなど）と、起きないことを確かめるときに使う
+// （一度に進めると、起きるはずのことも、通信が済む前に時間切れになって起きない）
+export async function advanceSlowly(seconds: number) {
+  for (let i = 0; i < seconds; i++) await advance(1_000)
+}
+
+// 本物の時計で5秒まで待つ。止めた時計は進めない（vi.waitFor は、確かめるたびに進めるので、遅いPCほど多く進む）
+const { setTimeout: realSetTimeout } = globalThis
+export async function eventually<T>(check: () => T | Promise<T>): Promise<T> {
+  const deadline = performance.now() + 5_000
+  for (;;) {
+    try {
+      return await check()
+    } catch (error) {
+      if (performance.now() > deadline) throw error
+    }
+    await new Promise(done => { realSetTimeout(done, 10) })
+  }
+}
 export const sees = (text: string | RegExp) => eventually(() => screen.getByText(text))
 export const roomId = () => screen.getByTestId('room-id').textContent
 export const seatRecords = () =>

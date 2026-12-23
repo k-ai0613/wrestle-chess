@@ -4,9 +4,15 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { useGameStore } from '../../src/store/gameStore'
 import { createInitialPieces } from '../../src/utils/gameRules'
 import { button, hasButton, openApp, press, user } from '../support/app'
-import { Player, appSocket, createRoom, cut, eventually, roomCount, roomId, seatRecords, sees, startServer } from '../support/online'
+import {
+  Player, advance, appSocket, createRoom, cut, eventually, roomCount, roomId, seatRecords, sees, startServer, stopClock,
+} from '../support/online'
 
 vi.mock('socket.io-client', async original => (await import('../support/online')).tap(await original()))
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const openLobby = async () => {
   openApp()
@@ -223,12 +229,15 @@ describe('部屋に入る', () => {
   })
 
   test('待っている部屋の作り主が時間内に戻らないと、部屋が閉じられたと出てロビーに戻る', async () => {
-    await startServer({ seatGraceMs: 200 })
+    stopClock()
+    await startServer({ seatGraceMs: 10_000 })
     const host = new Player()
     const { roomId: id } = await host.create()
     host.socket.disconnect()
     openApp(`/?room=${id}`)
     await press('ルームに参加')
+    await sees('部屋を作った人が戻るのを待っています...')
+    await advance(10_000)
     await sees(/^部屋は閉じられました/)
     expect(hasButton('ルームを作成')).toBe(true)
     expect(seatRecords()).toEqual([])

@@ -44,8 +44,10 @@ describe('サーバーにつながらない', () => {
     await advance(30_000)
     expect(hasButton('作成中...')).toBe(true)
     await startServer({}, port)
-    await advance(6_000)
-    await eventually(roomId)
+    await eventually(async () => {
+      await advance(500) // 断られるたびに、少し待ってからつなぎに行く
+      roomId()
+    })
   })
 
   test('75秒待ってもだめなら知らせて、もう一度押せる', async () => {

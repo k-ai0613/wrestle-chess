@@ -2,7 +2,9 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { useGameStore } from '../../src/store/gameStore'
 import { button, cellAt, hasButton, lookAt, movableCells, openApp, press, showGame, tap } from '../support/app'
-import { Player, appSocket, cut, eventually, seatRecords, sees, silence, startAsBlack, startAsWhite, startServer } from '../support/online'
+import {
+  Player, advance, advanceSlowly, appSocket, cut, eventually, seatRecords, sees, silence, startAsBlack, startAsWhite, startServer, stopClock,
+} from '../support/online'
 
 vi.mock('socket.io-client', async original => (await import('../support/online')).tap(await original()))
 
@@ -107,34 +109,41 @@ describe('決着', () => {
     expect(dialog()).toBeNull()
   })
 
-  test('手番の時間が切れると負け。残り1分を切っていれば、残り時間が出る', async () => {
-    await startAsBlack({ firstTurnMs: 700 })
+  test('手番の残りが1分になると残り時間が出て、切れると負けになる', async () => {
+    stopClock()
+    await startAsBlack({ firstTurnMs: 61_000 })
+    expect(timer()).toBeNull()
+    await advance(1_000)
+    expect(timer()).toBe('残り 1:00')
+    await advanceSlowly(59)
     expect(timer()).toBe('残り 0:01')
+    await advance(1_000)
     await sees('白の勝利！')
     expect(shows('黒が時間切れになりました')).toBe(true)
     expect(timer()).toBeNull()
   })
 
   test('手番の相手の接続が切れているときは、1分より前でも残り時間を出す。1局目の最初の手は10分、その後は3分', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }) // 表示の更新を止め、手番が替わった瞬間の表示を見る
+    stopClock()
     const { rival } = await startAsWhite()
     expect(myRole()).toBe('白')
     expect(timer()).toBeNull()
     rival.socket.disconnect()
     await sees('相手の接続が切れています')
-    expect(timer()).toMatch(/^残り (10:00|9:59)$/)
+    expect(timer()).toBe('残り 10:00')
 
     const back = new Player()
     await back.join(rival.room!.roomId, rival.room!.token)
     await back.move(at(2, -2), at(2, -1))
     await sees('あなたの番です')
     expect(timer()).toBeNull()
+    vi.setSystemTime(Date.now() + 400) // 残り時間の表示は0.5秒ごとに変わる。その合間に手番が替わる
     await tap(-2, 2)
     await tap(-2, 1)
     await sees('相手の番です')
     back.socket.disconnect()
     await sees('相手の接続が切れています')
-    expect(timer()).toMatch(/^残り (3:00|2:59)$/)
+    expect(timer()).toBe('残り 3:00')
   })
 })
 

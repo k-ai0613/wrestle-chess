@@ -108,6 +108,14 @@ const quietMoves = fc.oneof(fc.constant(0), fc.integer({ min: 146, max: 149 }))
 const lineup = (turn: PieceColor, black: number[][], white: number[][]): GameState =>
   ({ ...createInitialGameState('lineup', turn), pieces: boardOf(black, white) })
 const RARE: [GameState, number][] = [
+  // 次の手で150手になる。押し出す手はちょうど0点、ほかの手は引き分けの -0 点で、どれを選んでも正しい
+  [{
+    ...createInitialGameState('wrestle', 'black'), blackPiecesOut: 4, whitePiecesOut: 4,
+    pieces: boardOf(
+      [[-4, 0], [4, -3], [4, -2], [0, 0], [1, 3], [0, 1], [-1, 0], [-4, 4], [0, 2], [4, 0]],
+      [[4, -4], [-4, 1], [-4, 2], [1, 2], [-3, 3], [0, -2], [-1, 4], [-2, 1], [3, -2], [0, 3]],
+    ),
+  }, 149],
   // 白が (-1,2) を上へ動かすと、黒を押して5個並べてしまう
   [lineup('white', [[0, 0], [1, 0], [2, 0], [3, 0], [-1, 1]], [[-1, 2], [-1, 3]]), 0],
   // 黒が (2,1) を (3,1) へ動かすと、白は動けるコマが無くなって引き分けになる
@@ -131,11 +139,11 @@ test.each([
     const after = applyMove(state, piece.id, addCoords(piece.position, chosen.direction))!
     const chosenBoard = toBoard(after.pieces, me).join()
 
-    // 本番と同じく、勝ちが見つかった深さで読むのをやめる
+    // 本番と同じく、勝ちが見つかった深さで読むのをやめる。点は 0 から引いて、-0 を作らない（toBe は 0 と区別する）
     for (let depth = 1; depth <= maxDepth; depth++) {
       const scored = moves.map(m => {
         const next = play(start, m)
-        return { key: next.join(), score: -naive(next, -1, depth - 1, state.gameMode, m.pushesOut ? 0 : quiet + 1) }
+        return { key: next.join(), score: 0 - naive(next, -1, depth - 1, state.gameMode, m.pushesOut ? 0 : quiet + 1) }
       })
       const best = Math.max(...scored.map(s => s.score))
       if (best < WIN && depth < maxDepth) continue
