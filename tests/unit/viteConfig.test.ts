@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { build, type Plugin, type Rollup } from 'vite'
 import { expect, test } from 'vitest'
+import capacitor from '../../capacitor.config'
 import config from '../../vite.config'
 
 const ADSENSE = 'googlesyndication'
@@ -23,6 +24,12 @@ test('アプリ用のビルドだけ、AdSense を除いて画面の端まで広
 
   expect(web).toContain(ADSENSE)
   expect(web).toContain('content="width=device-width, initial-scale=1.0"')
+})
+
+test('アプリ用のビルドは、アプリ用のモードで、Capacitor が読み込む場所に出す', () => {
+  const { scripts } = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> }
+  expect(scripts['build:native']).toContain(`vite build --mode native --outDir ${capacitor.webDir}`)
+  expect(capacitor.webDir).not.toBe('dist') // Web 版（AdSense 入り）の出力先
 })
 
 test('index.html から置き換える場所が無くなったら、ビルドを止める', () => {

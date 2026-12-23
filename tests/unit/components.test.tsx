@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { StrictMode, type ComponentProps } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { act, fireEvent, render, screen } from '@testing-library/react'
@@ -11,7 +12,7 @@ import { HexBoard } from '../../src/components/HexBoard'
 import { HowToPlay } from '../../src/components/HowToPlay'
 import { PrivacyPolicy } from '../../src/components/PrivacyPolicy'
 import { TurnTimer } from '../../src/components/TurnTimer'
-import { NO_PUSH_OUT_LIMIT } from '../../src/utils/gameRules'
+import { NO_PUSH_OUT_LIMIT, PUSH_OUT_TO_WIN } from '../../src/utils/gameRules'
 import { button, hasButton, openApp } from '../support/app'
 import { CELLS, boardOf } from '../support/boards'
 
@@ -71,6 +72,11 @@ describe('AdBanner', () => {
     render(<StrictMode><AdBanner slot="123" /></StrictMode>)
     const frame = document.querySelector<HTMLElement>('ins.adsbygoogle')!
     expect(frame.dataset).toMatchObject({ adSlot: '123', adFormat: 'auto', fullWidthResponsive: 'true' })
+    // 広告の運営者の番号は、枠・読み込み・ads.txt の3か所で同じでないと、広告が出ない
+    const publisher = frame.dataset.adClient!.replace(/^ca-/, '')
+    expect(publisher).toMatch(/^pub-\d{16}$/)
+    expect(readFileSync('index.html', 'utf8')).toContain(`adsbygoogle.js?client=ca-${publisher}"`)
+    expect(readFileSync('public/ads.txt', 'utf8')).toContain(`google.com, ${publisher}, DIRECT`)
     expect(frame.style.display).toBe('block')
     expect(window.adsbygoogle).toEqual([{}])
   })
@@ -196,11 +202,25 @@ describe('案内のページ', () => {
     expect(onBack).toHaveBeenCalledTimes(2)
   })
 
-  test('遊び方の手数は、実際の引き分けの規則と同じ', () => {
+  test('遊び方に書いた数は、実際の規則と同じ', () => {
     const { container, rerender } = render(<HowToPlay language="ja" onBack={() => {}} />)
-    expect(container.textContent).toContain(`${NO_PUSH_OUT_LIMIT}手のあいだ押し出しが無い`)
+    for (const text of [
+      `相手の駒を${PUSH_OUT_TO_WIN}個以上盤外に`, '一直線に5個', `${NO_PUSH_OUT_LIMIT}手のあいだ押し出しが無い`,
+      '1手の制限時間は3分です。1局目の最初の1手だけは10分', // サーバーの持ち時間は match.test.tsx が見る
+    ]) expect(container.textContent).toContain(text)
     rerender(<HowToPlay language="en" onBack={() => {}} />)
-    expect(container.textContent).toContain(`after ${NO_PUSH_OUT_LIMIT} moves`)
+    for (const text of [
+      `Push ${PUSH_OUT_TO_WIN} or more`, 'Align 5 of your pieces', `after ${NO_PUSH_OUT_LIMIT} moves`,
+      '3 minutes per move, and 10 minutes for the very first move',
+    ]) expect(container.textContent).toContain(text)
+  })
+
+  test('広告の枠が、遊び方とこのゲームについてに1つずつある', () => {
+    for (const Page of [HowToPlay, About]) {
+      const { container, unmount } = render(<Page language="ja" onBack={() => {}} />)
+      expect(container.querySelectorAll('ins.adsbygoogle')).toHaveLength(1)
+      unmount()
+    }
   })
 
   test.each([

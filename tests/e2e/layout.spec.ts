@@ -2,8 +2,8 @@ import type { Page } from '@playwright/test'
 import { shortestWin } from '../support/golden'
 import { cell, expect, movableCells, playGame, press, startMatch, test } from './fixtures'
 
-// 小さいスマホの縦と横、タブレット、PC。スマホの設定で動かすときは、その端末の大きさだけを見る
-const SIZES = [[320, 568], [568, 320], [768, 1024], [1280, 720]]
+// 要件で決めた最小の縦と横、タブレット、PC。スマホの設定で動かすときは、その端末の大きさだけを見る
+const SIZES = [[320, 480], [568, 320], [768, 1024], [1280, 720]]
 
 async function atEachSize(page: Page, isMobile: boolean, check: () => Promise<void>) {
   if (isMobile) return check()
@@ -26,16 +26,16 @@ async function expectScrollable(page: Page) {
   for (const button of await page.getByRole('button').all()) await button.click({ trial: true })
 }
 
-// 対局の画面は送れない。盤の61マスとすべてのボタンが画面の中にあり、何にも隠れていない
-async function expectAllReachable(page: Page, targets = '.hex-cell, button') {
+// 対局の画面は送れない。盤の61マスとすべてのボタンが画面の中（余白があれば、その内側）にあり、何にも隠れていない
+async function expectAllReachable(page: Page, targets = '.hex-cell, button', inset = { top: 0, side: 0, bottom: 0 }) {
   expect(await overflowX(page)).toBeLessThanOrEqual(0)
-  await expect.poll(() => page.locator(targets).evaluateAll(elements => elements.flatMap((el, i) => {
+  await expect.poll(() => page.locator(targets).evaluateAll((elements, { top: t, side, bottom: b }) => elements.flatMap((el, i) => {
     const { left, top, right, bottom } = el.getBoundingClientRect()
-    const isInside = left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight
+    const isInside = left >= side && top >= t && right <= innerWidth - side && bottom <= innerHeight - b
     const isOnTop = el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
     const isLarge = Math.min(right - left, bottom - top) >= 24 // 指で押し分けられる大きさ
     return isInside && isOnTop && isLarge ? [] : [`${i} ${el.textContent} ${JSON.stringify({ isInside, isOnTop, isLarge })}`]
-  }))).toEqual([])
+  }), inset)).toEqual([])
 }
 
 const openLocal = async (page: Page) => {
@@ -73,6 +73,26 @@ test('対局中も決着した後も、盤とボタンがすべて画面の中�
   await playGame(shortestWin('lineup'), page)
   await expect(page.getByText('黒の勝利！')).toBeVisible()
   await atEachSize(page, isMobile, () => expectAllReachable(page))
+})
+
+test('CPU の対局も、盤とボタンがすべて画面の中にある', async ({ page, isMobile }) => {
+  await page.goto('/')
+  await press(page, 'CPU対戦')
+  await press(page, 'エキスパート')
+  await atEachSize(page, isMobile, () => expectAllReachable(page))
+})
+
+test('アプリ版で端末が渡す余白（ノッチと、画面の下の操作バー）の内側に、盤とボタンが収まる', async ({ page, isMobile }) => {
+  test.skip(isMobile, '画面の大きさを変えて見る')
+  await openLocal(page)
+  for (const [width, height, inset] of [[390, 844, { top: 47, side: 0, bottom: 34 }], [844, 390, { top: 0, side: 47, bottom: 21 }]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(({ top, side, bottom }) => {
+      const values = { top, right: side, bottom, left: side }
+      for (const [edge, px] of Object.entries(values)) document.documentElement.style.setProperty(`--safe-area-inset-${edge}`, `${px}px`)
+    }, inset)
+    await expectAllReachable(page, undefined, inset)
+  }
 })
 
 test('オンラインの結果と再戦の案内が、文の長い英語でも、画面の中にある', async ({ page, newPlayer, isMobile }) => {

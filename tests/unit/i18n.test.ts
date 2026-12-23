@@ -15,6 +15,17 @@ test('英語の文に日本語が混ざらず、日本語の文は（名前と C
   expect(Object.entries(ja).filter(([, text]) => !japanese.test(text)).map(([key]) => key)).toEqual(['title', 'cpu'])
 })
 
+test('英語の難易度・手番・結果・確認の文が、別の意味に入れ替わっていない', () => {
+  expect(en).toMatchObject({
+    easy: 'Easy', normal: 'Normal', hard: 'Hard', expert: 'Expert',
+    you: 'You', cpu: 'CPU', black: 'Black', white: 'White', yourTurn: 'Your turn', opponentTurn: "Opponent's turn",
+    blackWins: 'Black Wins!', whiteWins: 'White Wins!', youWin: 'You Win!', cpuWins: 'CPU Wins!', draw: 'Draw',
+    resigned: ' resigned', leftMatch: ' left the match', timedOut: ' ran out of time',
+    confirmLeaveMatch: 'Leave the match? You will lose.', leaveMatch: 'Leave', keepPlaying: 'Keep playing',
+    confirmResign: 'Resign? Your opponent will win.', resign: 'Resign',
+  })
+})
+
 test('引き分けの説明に、ルールと同じ手数が出る', () => {
   expect(ja.noProgress).toContain('150手')
   expect(en.noProgress).toContain('150 moves')
