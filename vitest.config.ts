@@ -30,6 +30,9 @@ export default defineConfig({
       include: ['src/**/*.{ts,tsx}', 'server/src/{rooms,clientAddress}.ts'],
       exclude: ['src/main.tsx', 'src/types/**'],
       reporter: ['text', 'json-summary', 'html'],
+      // 新しいコードをテストなしで足すと、npm run test:coverage が落ちる。
+      // 文と分岐が100でないのは、型の都合で書いた、通ることのない3か所のため
+      thresholds: { lines: 100, functions: 100, statements: 99, branches: 99 },
     },
   },
 })
