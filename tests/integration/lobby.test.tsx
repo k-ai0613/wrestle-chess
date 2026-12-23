@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { useGameStore } from '../../src/store/gameStore'
 import { createInitialPieces } from '../../src/utils/gameRules'
 import { button, hasButton, openApp, press, user } from '../support/app'
-import { Player, createRoom, cut, eventually, roomCount, roomId, seatRecords, sees, startServer } from '../support/online'
+import { Player, appSocket, createRoom, cut, eventually, roomCount, roomId, seatRecords, sees, startServer } from '../support/online'
 
 vi.mock('socket.io-client', async original => (await import('../support/online')).tap(await original()))
 
@@ -15,6 +15,11 @@ const openLobby = async () => {
 const idInput = () => screen.getByPlaceholderText<HTMLInputElement>('ルームIDを入力')
 const alertText = () => screen.queryByRole('alert')?.textContent ?? null
 const isDisabled = (name: string) => (button(name) as HTMLButtonElement).disabled
+
+test('ロビーを開いただけでは、サーバーにつながない', async () => {
+  await openLobby()
+  expect(appSocket().active).toBe(false)
+})
 
 describe('部屋を作る', () => {
   test('返事を待つ間は押せず、できるとIDと案内が出て、席の合言葉を端末に残す', async () => {
@@ -29,6 +34,7 @@ describe('部屋を作る', () => {
     expect(id).toMatch(/^[A-Z2-9]{6}$/)
     expect(screen.getByText('対戦相手を待っています...')).toBeTruthy()
     expect(screen.getByRole('status').textContent).toBe('このIDを友達に共有してください')
+    expect(hasButton('席に着いて対戦する')).toBe(false)
     expect(seatRecords()).toEqual([expect.objectContaining({ roomId: id, isHeld: false })])
   })
 
@@ -45,9 +51,14 @@ describe('部屋を作る', () => {
   test('モードの選択が、押された状態として伝わる', async () => {
     await openLobby()
     const pressed = () => ['押し出し', '整列'].map(name => button(name).getAttribute('aria-pressed'))
+    const looks = () => ['押し出し', '整列'].map(name => button(name).className)
     expect(pressed()).toEqual(['true', 'false'])
+    const [chosen, other] = looks()
+    expect(chosen).toContain('bg-blue-600') // 選んでいるほうが目立つ
+    expect(other).not.toContain('bg-blue-600')
     await press('整列')
     expect(pressed()).toEqual(['false', 'true'])
+    expect(looks()).toEqual([other, chosen])
   })
 
   test('同じ接続元の部屋が多すぎると、理由を出し、部屋は増えない', async () => {
@@ -241,6 +252,10 @@ describe('部屋に入る', () => {
     expect(seatRecords()).toEqual([])
 
     guest.socket.disconnect()
+    await eventually(() => button('席に着いて対戦する'))
+    cut()
+    await sees('再接続しています...')
+    expect(hasButton('席に着いて対戦する')).toBe(false)
     await eventually(() => press('席に着いて対戦する'))
     await sees('部屋を作った人が戻るのを待っています...')
     expect(seatRecords()).toEqual([expect.objectContaining({ roomId: id, isHeld: false })])

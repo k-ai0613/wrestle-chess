@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, type ComponentProps } from 'react'
 import { Capacitor } from '@capacitor/core'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -71,6 +71,7 @@ describe('AdBanner', () => {
     render(<StrictMode><AdBanner slot="123" /></StrictMode>)
     const frame = document.querySelector<HTMLElement>('ins.adsbygoogle')!
     expect(frame.dataset).toMatchObject({ adSlot: '123', adFormat: 'auto', fullWidthResponsive: 'true' })
+    expect(frame.style.display).toBe('block')
     expect(window.adsbygoogle).toEqual([{}])
   })
 
@@ -90,30 +91,36 @@ describe('AdBanner', () => {
   })
 })
 
-test('ConfirmDialog: 開いた状態で出て、それぞれのボタンが1回ずつ伝わる', () => {
+test('ConfirmDialog: 開いた状態で出て、それぞれのボタンが1回ずつ伝わり、画面から消えるときに閉じる', () => {
   const onConfirm = vi.fn()
   const onCancel = vi.fn()
-  render(<ConfirmDialog message="本当に？" confirmLabel="はい" cancelLabel="いいえ" onConfirm={onConfirm} onCancel={onCancel} />)
-  expect(screen.getByRole<HTMLDialogElement>('dialog', { name: '本当に？' }).open).toBe(true)
+  const { unmount } = render(<ConfirmDialog message="本当に？" confirmLabel="はい" cancelLabel="いいえ" onConfirm={onConfirm} onCancel={onCancel} />)
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog', { name: '本当に？' })
+  expect(dialog.open).toBe(true)
   fireEvent.click(button('いいえ'))
   expect([onConfirm.mock.calls.length, onCancel.mock.calls.length]).toEqual([0, 1])
   fireEvent.click(button('はい'))
   expect([onConfirm.mock.calls.length, onCancel.mock.calls.length]).toEqual([1, 1])
+  unmount()
+  expect(dialog.open).toBe(false)
 })
 
 describe('HexBoard', () => {
-  const open = (onCellClick = vi.fn()) => {
+  const open = (props: Partial<ComponentProps<typeof HexBoard>> = {}) => {
     render(<HexBoard
       pieces={boardOf([[0, 0]], [[4, -4]])} selectedPieceIds={[]} highlightedCells={[]} lastMoved={[]}
-      onCellClick={onCellClick}
+      onCellClick={() => {}} {...props}
     />)
     return [...document.querySelectorAll('g.hex-cell')]
   }
+  const numbers = (element: Element, ...names: string[]) => names.map(name => Number(element.getAttribute(name)))
 
   test('61マスを、重ならず、盤の枠の中に並べる', () => {
     const centers = open().map(cell => cell.getAttribute('transform')!.match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number))
     expect(centers).toHaveLength(61)
-    const [left, top, width, height] = document.querySelector('svg')!.getAttribute('viewBox')!.split(' ').map(Number)
+    const viewBox = document.querySelector('svg')!.getAttribute('viewBox')!.split(' ').map(Number)
+    const [left, top, width, height] = viewBox
+    expect(numbers(document.querySelector('rect')!, 'x', 'y', 'width', 'height')).toEqual(viewBox) // 背景が枠の全体を覆う
     const radius = 35 // マスの中心から角まで
     for (const [x, y] of centers) {
       expect(x - radius).toBeGreaterThanOrEqual(left)
@@ -127,7 +134,7 @@ describe('HexBoard', () => {
 
   test('押したマスの座標を渡す', () => {
     const onCellClick = vi.fn()
-    open(onCellClick).forEach(cell => fireEvent.click(cell))
+    open({ onCellClick }).forEach(cell => fireEvent.click(cell))
     expect(onCellClick.mock.calls.map(([coord]) => coord)).toEqual(CELLS)
   })
 
@@ -135,6 +142,38 @@ describe('HexBoard', () => {
     const occupied = open().flatMap((cell, i) => cell.querySelector('circle') ? [CELLS[i]] : [])
     expect(occupied).toHaveLength(2)
     expect(occupied).toEqual(expect.arrayContaining([{ q: 0, r: 0 }, { q: 4, r: -4 }]))
+  })
+
+  test('選んだコマ、動かせるマス、直前に動いたマスにだけ、それぞれの印が付く', () => {
+    const cells = open({
+      pieces: boardOf([[0, 0], [1, 0]], []), selectedPieceIds: ['black-0'],
+      highlightedCells: [{ q: 0, r: 1 }], lastMoved: [{ q: -1, r: 0 }],
+    })
+    const lookAt = (q: number, r: number) => {
+      const cell = cells[CELLS.findIndex(c => c.q === q && c.r === r)]
+      const [shape, ...pulse] = cell.querySelectorAll('polygon')
+      return { fill: shape.getAttribute('fill'), stroke: shape.getAttribute('stroke'), pulses: pulse.length, circles: cell.querySelectorAll('circle').length }
+    }
+    const plain = lookAt(3, 0)
+    expect(plain).toMatchObject({ pulses: 0, circles: 0 })
+    expect(lookAt(1, 0)).toEqual({ ...plain, circles: 2 }) // 選んでいないコマ
+    expect(lookAt(0, 1)).toMatchObject({ pulses: 1, circles: 0 })
+    expect(lookAt(-1, 0)).toMatchObject({ fill: plain.fill, pulses: 0, circles: 0 })
+    expect(lookAt(0, 0)).toMatchObject({ pulses: 0, circles: 3 }) // 選んだコマは輪が増える
+    expect(new Set([plain, lookAt(0, 1), lookAt(0, 0)].map(l => l.fill)).size).toBe(3)
+    expect(new Set([plain, lookAt(0, 1), lookAt(0, 0), lookAt(-1, 0)].map(l => l.stroke)).size).toBe(4)
+  })
+
+  test('コマと印は、マスからはみ出さない', () => {
+    const cells = open({ selectedPieceIds: ['black-0'], highlightedCells: [{ q: 0, r: 0 }] })
+    const reach = [...cells[CELLS.findIndex(c => c.q === 0 && c.r === 0)].querySelectorAll('polygon, circle, ellipse')].map(shape => {
+      if (shape.tagName === 'polygon') return Math.max(...shape.getAttribute('points')!.split(' ').map(p => Math.hypot(...p.split(',').map(Number) as [number, number])))
+      const [cx, cy, r, rx, ry] = numbers(shape, 'cx', 'cy', 'r', 'rx', 'ry')
+      return Math.max(Math.abs(cx) + (r || rx), Math.abs(cy) + (r || ry))
+    })
+    expect(reach).toHaveLength(6)
+    expect(Math.min(...reach)).toBeGreaterThan(0)
+    expect(Math.max(...reach)).toBeLessThan(35) // マスの中心から角まで
   })
 })
 

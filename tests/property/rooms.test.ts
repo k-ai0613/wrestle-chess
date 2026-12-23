@@ -26,7 +26,8 @@ interface Person {
 
 // テスト側で覚えておく部屋の様子
 interface Room {
-  seats: Record<PieceColor, { token: string; client: string } | null>
+  seats: Record<PieceColor, { token: string; client: string; awayAt: number } | null> // awayAt は、席を残す時間を数え始めた時刻
+  turnEndsAt: number
   firstTurn: PieceColor
   rematch: Set<PieceColor> // 再戦を申し込んだ人
 }
@@ -96,6 +97,34 @@ class World {
     return roomId !== null && this.manager.getState(roomId)?.winner === null
   }
 
+  // 対局が決着した。切断している人の席は、ここから数え直して残す
+  settle(roomId: string) {
+    for (const color of COLORS) {
+      const seat = this.rooms.get(roomId)!.seats[color]
+      if (seat && !this.isSeated(roomId, color)) seat.awayAt = Date.now()
+    }
+  }
+
+  // 次に片付ける時刻: 対局中は手番の終わり。それ以外は、先に切れた人の席を空ける時刻
+  deadlineOf(roomId: string): number | null {
+    const { seats, turnEndsAt } = this.rooms.get(roomId)!
+    if (this.isPlaying(roomId)) return turnEndsAt
+    const away = COLORS.filter(c => seats[c] && !this.isSeated(roomId, c)).map(c => seats[c]!.awayAt)
+    return away.length > 0 ? Math.min(...away) + LIMITS.seatGraceMs : null
+  }
+
+  // 部屋が閉じるのは、待機中なら作った人の席が、始まった後なら両方の席が空いたとき
+  isAbandoned(roomId: string, isStarted: boolean): boolean {
+    const { seats } = this.rooms.get(roomId)!
+    return !seats.black && !(isStarted && seats.white)
+  }
+
+  // 最後の人がいなくなった時刻
+  emptySince(roomId: string): number {
+    const { seats } = this.rooms.get(roomId)!
+    return Math.max(...COLORS.map(c => seats[c]?.awayAt ?? 0))
+  }
+
   forgetRoom(roomId: string) {
     this.rooms.delete(roomId)
     for (const person of this.inRoom(roomId)) Object.assign(person, { roomId: null, role: null })
@@ -121,6 +150,7 @@ class World {
   leave(person: Person, keepSeat: boolean) {
     const { socketId, roomId, role } = person
     if (!socketId) return
+    const before = roomId && this.manager.getState(roomId)
     const wasPlaying = this.isPlaying(roomId)
     const change = this.watch(() => this.manager.leave(socketId, keepSeat), c => [c])
     expect(change === null).toBe(roomId === null)
@@ -132,15 +162,18 @@ class World {
     const isLoss = wasPlaying && role !== 'spectator' && !keepSeat
     expect(change.board).toBe(isLoss)
     this.rooms.get(roomId)!.rematch.delete(role as PieceColor) // いなくなった人の申し込みは消える
+    if (role !== 'spectator' && role !== null) this.rooms.get(roomId)!.seats[role]!.awayAt = Date.now()
     if (role === 'spectator' || role === null || keepSeat) {
       expect(change.closed).toBe(false)
       return
     }
     if (isLoss) {
       expect(this.manager.getState(roomId)).toMatchObject({ winner: other(role), endReason: 'left' })
+      this.settle(roomId)
       happened.left++
     }
     this.rooms.get(roomId)!.seats[role] = null
+    expect(change.closed).toBe(this.isAbandoned(roomId, before !== null))
     if (change.closed) this.forgetRoom(roomId)
     else if (role === 'black') happened.inherited++
   }
@@ -152,6 +185,9 @@ class World {
     const limit = person.client === 'unknown' ? LIMITS.roomsForUnknown : LIMITS.roomsPerClient
     const isOwnedFull = ownedBy(person.client) >= limit
     const isFull = isOwnedFull || this.rooms.size === this.maxRooms
+    const excess = isOwnedFull ? ownedBy(person.client) + 1 - limit : this.rooms.size + 1 - this.maxRooms
+    const isCounted = (id: string) => !isOwnedFull || (this.rooms.get(id)!.seats.black ?? this.rooms.get(id)!.seats.white)!.client === person.client
+    const oldestFirst = closable.filter(isCounted).map(id => this.emptySince(id)).sort((a, b) => a - b)
 
     const { res, evicted } = this.watch(() => this.manager.create(this.socketOf(person), mode, person.client), r => r.evicted)
     if (!res.success) {
@@ -161,7 +197,8 @@ class World {
       happened[isOwnedFull ? 'tooMany' : 'busy']++
       return
     }
-    expect(evicted.length > 0).toBe(isFull) // 上限に達するまでは閉じない
+    expect(evicted).toHaveLength(Math.max(0, excess)) // 閉じるのは、上限に収まる分だけ
+    expect(evicted.map(c => this.emptySince(c.roomId))).toEqual(oldestFirst.slice(0, evicted.length)) // 人がいなくなったのが古い順
     for (const change of evicted) {
       expect(change.closed).toBe(true)
       expect(closable).toContain(change.roomId) // 待機中と対局中、人がいる部屋は閉じない
@@ -170,7 +207,10 @@ class World {
     }
     expect(res).toMatchObject({ color: 'black', gameState: null, turnLeftMs: null, rematch: [] })
     expect(this.rooms.has(res.roomId)).toBe(false)
-    this.rooms.set(res.roomId, { seats: { black: { token: this.newToken(res.token), client: person.client }, white: null }, firstTurn: 'black', rematch: new Set() })
+    this.rooms.set(res.roomId, {
+      seats: { black: { token: this.newToken(res.token), client: person.client, awayAt: 0 }, white: null },
+      turnEndsAt: 0, firstTurn: 'black', rematch: new Set(),
+    })
     this.enter(person, res.roomId, 'black', res.token)
     expect(ownedBy(person.client)).toBeLessThanOrEqual(limit)
     expect(this.rooms.size).toBeLessThanOrEqual(this.maxRooms)
@@ -222,7 +262,7 @@ class World {
       expect(res.color).toBe('white')
       const isMade = token !== null && /^[0-9a-f]{32}$/.test(token)
       if (isMade) expect(res.token).toBe(token)
-      room.seats.white = { token: isMade ? token : this.newToken(res.token), client: person.client }
+      room.seats.white = { token: isMade ? token : this.newToken(res.token), client: person.client, awayAt: 0 }
     } else {
       expect(res).toMatchObject({ color: 'spectator', token: null }) // 観戦者には合言葉を渡さない
       happened.watched++
@@ -236,6 +276,7 @@ class World {
       happened.replaced++
     }
     this.enter(person, roomId, res.color, res.token)
+    expect(res.seats).toEqual({ black: this.manager.seatStatus(roomId, 'black'), white: this.manager.seatStatus(roomId, 'white') })
 
     const isStart = !wasStarted && COLORS.every(color => this.isSeated(roomId, color))
     expect(change?.board ?? false).toBe(isStart)
@@ -244,6 +285,7 @@ class World {
     if (!isStart) return
     expect(res.gameState).toMatchObject({ currentTurn: 'black', winner: null, movesSincePushOut: 0 })
     expect(res.turnLeftMs).toBe(LIMITS.firstTurnMs)
+    room.turnEndsAt = Date.now() + LIMITS.firstTurnMs
     happened.started++
   }
 
@@ -261,9 +303,11 @@ class World {
       happened.refused++
       return
     }
-    expect(change).toMatchObject({ roomId, board: true, closed: false })
+    expect(change).toEqual({ roomId, board: true, seats: [], closed: false })
     expect(this.manager.getState(roomId!)).toMatchObject(expected)
     expect(this.manager.turnLeftMs(roomId!)).toBe(expected.winner ? null : LIMITS.turnMs)
+    this.rooms.get(roomId!)!.turnEndsAt = Date.now() + LIMITS.turnMs
+    if (expected.winner) this.settle(roomId!)
     happened.moved++
   }
 
@@ -274,6 +318,7 @@ class World {
     expect(change !== null).toBe(isAllowed)
     if (!isAllowed) return
     expect(this.manager.getState(roomId!)).toMatchObject({ winner: other(role as PieceColor), endReason: 'resign' })
+    this.settle(roomId!)
     happened.resigned++
   }
 
@@ -293,6 +338,7 @@ class World {
     expect(COLORS.every(color => this.isSeated(roomId!, color))).toBe(true) // 切断中の人とは始めない
     expect(this.manager.getState(roomId!)).toMatchObject({ currentTurn: room.firstTurn, winner: null, blackPiecesOut: 0, whitePiecesOut: 0 })
     expect(this.manager.turnLeftMs(roomId!)).toBe(LIMITS.turnMs)
+    room.turnEndsAt = Date.now() + LIMITS.turnMs
     happened.rematched++
   }
 
@@ -322,14 +368,19 @@ class World {
     expect(change.board).toBe(wasPlaying)
     if (wasPlaying) {
       expect(this.manager.getState(roomId)).toMatchObject({ winner: other(before!.currentTurn), endReason: 'timeout' })
+      this.settle(roomId)
       happened.timedOut++
       return
     }
-    for (const color of change.seats) {
-      expect(this.isSeated(roomId, color)).toBe(false) // つながっている人の席は空けない
-      this.rooms.get(roomId)!.seats[color] = null
+    const { seats } = this.rooms.get(roomId)!
+    const isOver = (c: PieceColor) => seats[c] !== null && !this.isSeated(roomId, c) && Date.now() - seats[c].awayAt >= LIMITS.seatGraceMs
+    const freed = COLORS.filter(isOver) // 切れてから時間が過ぎた席だけが空く
+    for (const color of freed) {
+      seats[color] = null
       happened.freed++
     }
+    expect(change.closed).toBe(this.isAbandoned(roomId, before !== null))
+    if (!change.closed) expect(change.seats).toEqual(freed)
     if (change.closed) this.forgetRoom(roomId)
   }
 
@@ -347,8 +398,7 @@ class World {
         expect(this.manager.holdsSeat(id, seat?.token ?? 'nobody')).toBe(seat !== null)
         if (isPlaying) expect(seat).not.toBeNull() // 対局中は、切断しても席が残る
       }
-      const isSomeoneAway = COLORS.some(color => room.seats[color] && !this.isSeated(id, color))
-      expect(this.manager.nextDeadline(id) !== null).toBe(isPlaying || isSomeoneAway)
+      expect(this.manager.nextDeadline(id)).toBe(this.deadlineOf(id))
     }
   }
 

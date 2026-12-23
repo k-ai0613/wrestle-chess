@@ -86,6 +86,15 @@ test('保存できないブラウザでも、例外を出さない', () => {
   expect(loadSeat('AAAAAA')).toBeNull()
 })
 
+test('壊れた記録だけを捨て、隣の正しい記録は使う', () => {
+  const good = { roomId: 'AAAAAA', token: 'token', savedAt: Date.now(), isHeld: false }
+  const broken = [null, 1, 'x', [], {}, { ...good, roomId: 'a b' }, { ...good, roomId: 1 }, { ...good, token: 1 }, { ...good, savedAt: String(good.savedAt) }, { ...good, savedAt: null }]
+  for (const seat of broken) {
+    localStorage.setItem('wrestle-chess:seats', JSON.stringify([seat, { ...good, roomId: 'BBBBBB' }]))
+    expect(loadSeats()).toEqual([{ ...good, roomId: 'BBBBBB' }])
+  }
+})
+
 test('最後の1件を消すと、保存場所ごと消える', () => {
   saveSeat('AAAAAA', 'token')
   forgetSeat('AAAAAA')

@@ -26,11 +26,17 @@ test('接続がまだ無ければ、つなぎ直しは何もせず、退室は�
 
 describe('onlineStore', () => {
   test('一部だけを書き換え、reset で全部が最初に戻る', () => {
-    const initial = useOnlineStore.getState()
-    initial.update({ roomId: 'ABC234', rematch: ['black'], failed: 'move' })
-    expect(useOnlineStore.getState()).toMatchObject({ roomId: 'ABC234', rematch: ['black'], failed: 'move', sending: false })
-    initial.reset()
-    expect(useOnlineStore.getState()).toEqual(initial)
+    const away = { connected: false, left: false }
+    const nowhere = {
+      roomId: null, token: null, playerColor: null, connected: false, seats: { black: away, white: away },
+      rematch: [], turnEndsAt: null, sending: false, failed: null,
+    }
+    const { update, reset } = useOnlineStore.getState()
+    expect(useOnlineStore.getState()).toEqual({ ...nowhere, update, reset })
+    update({ roomId: 'ABC234', rematch: ['black'], failed: 'move' })
+    expect(useOnlineStore.getState()).toEqual({ ...nowhere, roomId: 'ABC234', rematch: ['black'], failed: 'move', update, reset })
+    reset()
+    expect(useOnlineStore.getState()).toEqual({ ...nowhere, update, reset })
   })
 
   test.each([

@@ -47,7 +47,8 @@ test.each([
   ['正しいコマ', {}, true],
   ['ID が文字でない', { id: 1 }, false],
   ['ID が空', { id: '' }, false],
-  ['ID が長すぎる', { id: `black-${'1'.repeat(15)}` }, false],
+  ['ID が20文字', { id: `black-${'1'.repeat(14)}` }, true],
+  ['ID が21文字', { id: `black-${'1'.repeat(15)}` }, false],
   ['ID の前に余分な文字', { id: 'xblack-0' }, false],
   ['ID の後に余分な文字', { id: 'black-0x' }, false],
   ['ID に番号が無い', { id: 'black-' }, false],
@@ -75,6 +76,7 @@ describe('盤面の検証', () => {
     ['全部押し出された', { pieces: [], blackPiecesOut: 14, whitePiecesOut: 14 }],
     ['選択中', { selectedPieceIds: ['black-0'] }],
     ['直前の手', { lastMoved: [{ q: 0, r: 0 }] }],
+    ['直前の手が28マス', { lastMoved: Array(28).fill({ q: 0, r: 0 }) }],
   ])('受け付ける: %s', (_, change) => {
     expect(isValidGameState({ ...state, ...change })).toBe(true)
   })
@@ -108,7 +110,7 @@ describe('盤面の検証', () => {
     ['手数が無い', { movesSincePushOut: undefined }],
     ['直前の手が無い', { lastMoved: undefined }],
     ['直前の手が盤の外', { lastMoved: [{ q: 9, r: 0 }] }],
-    ['直前の手が多すぎる', { lastMoved: Array(29).fill({ q: 0, r: 0 }) }],
+    ['直前の手が29マス', { lastMoved: Array(29).fill({ q: 0, r: 0 }) }],
     ['選択が無い', { selectedPieceIds: undefined }],
     ['選択が文字でない', { selectedPieceIds: [1] }],
   ])('断る: %s', (_, change) => {
@@ -148,6 +150,7 @@ describe('入室の返事の検証', () => {
     ['残り時間が無限', { turnLeftMs: Infinity }],
     ['席の様子が無い', { seats: null }],
     ['白の席の様子が無い', { seats: { black: seat } }],
+    ['黒の席の様子が null', { seats: { black: null, white: seat } }],
     ['黒の席の様子が壊れている', { seats: { black: { connected: 1, left: false }, white: seat } }],
     ['白の席の様子が壊れている', { seats: { black: seat, white: { connected: true } } }],
     ['再戦の一覧が無い', { rematch: undefined }],
@@ -163,6 +166,7 @@ describe('入室の返事の検証', () => {
     }
     expect(isValidRoomResponse({ success: false, error: 'OTHER' })).toBe(false)
     expect(isValidRoomResponse({ success: false })).toBe(false)
+    expect(isValidRoomResponse({ success: 'no', error: 'ROOM_FULL' })).toBe(false)
     expect(isValidRoomResponse(undefined)).toBe(false)
     expect(isValidRoomResponse('ok')).toBe(false)
   })

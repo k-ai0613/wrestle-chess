@@ -1,6 +1,13 @@
+import { randomInt } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { RoomManager } from '../../server/src/rooms'
+import { WATCH_ONLY } from '../../src/utils/onlineProtocol'
 import { boardOf } from '../support/boards'
+
+vi.mock('node:crypto', async original => {
+  const real = await original<typeof import('node:crypto')>()
+  return { ...real, randomInt: vi.fn(real.randomInt) }
+})
 
 const LIMITS = { seatGraceMs: 1_000, turnMs: 5_000, firstTurnMs: 10_000, maxRooms: 10, roomsPerClient: 10, roomsForUnknown: 10 }
 
@@ -29,7 +36,7 @@ describe('形の違う入力は断り、部屋は変わらない', () => {
   })
 
   test.each([
-    [null, { q: 2, r: -1 }], [1, { q: 2, r: -1 }], ['black-0', null], ['black-0', 'here'], ['black-0', {}],
+    [null, { q: 2, r: -1 }], [1, { q: 2, r: -1 }], ['black-0', null], ['black-0', undefined], ['black-0', 'here'], ['black-0', {}],
     ['black-0', { q: 1.5, r: 0 }], ['black-0', { q: '2', r: '-1' }], ['black-0', { q: NaN, r: 0 }], ['nobody', { q: 2, r: -1 }],
   ])('着手: %o %o', (pieceId, to) => {
     rooms.join('guest', id, null, 'net-2')
@@ -37,6 +44,78 @@ describe('形の違う入力は断り、部屋は変わらない', () => {
     expect(rooms.move('host', pieceId, to)).toBeNull()
     expect(rooms.getState(id)).toEqual(before)
   })
+})
+
+describe('部屋のID', () => {
+  test('読み間違えやすい文字（0・O・1・I）を使わない6文字になる', () => {
+    const many = new RoomManager({ ...LIMITS, maxRooms: 300, roomsPerClient: 300 })
+    for (let i = 0; i < 300; i++) {
+      expect(many.create(`host-${i}`, 'wrestle', 'net-1').res).toMatchObject({ roomId: expect.stringMatching(/^[A-HJ-NP-Z2-9]{6}$/) })
+    }
+  })
+
+  test('今ある部屋と同じIDが出たら、作り直す', () => {
+    const digits = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]
+    for (const digit of digits) vi.mocked(randomInt as (max: number) => number).mockReturnValueOnce(digit)
+    expect(rooms.create('first', 'wrestle', 'net-1').res).toMatchObject({ roomId: 'AAAAAA' })
+    expect(rooms.create('second', 'wrestle', 'net-1').res).toMatchObject({ roomId: 'BBBBBB' })
+    expect(rooms.size).toBe(3)
+  })
+})
+
+test.each([undefined, 1, ['0'.repeat(32)], 'x'.repeat(32), '0'.repeat(31), `x${'0'.repeat(32)}`, `${'0'.repeat(32)}x`])(
+  '決まった形でない合言葉では、サーバーが作った合言葉を渡す: %o', token => {
+    const { res } = rooms.join('guest', id, token, 'net-2')
+    expect(res).toMatchObject({ color: 'white', token: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+  })
+
+describe('観戦の人数（20人まで）', () => {
+  const watch = (from: number, to: number) => {
+    for (let i = from; i <= to; i++) expect(rooms.join(`watcher-${i}`, id, null, 'net-3').res).toMatchObject({ color: 'spectator' })
+  }
+  const FULL = { success: false, error: 'ROOM_FULL' }
+
+  test('いっぱいでも、もう観戦している人は、もう一度入っても断られない', () => {
+    rooms.join('guest', id, null, 'net-2')
+    watch(1, 20)
+    expect(rooms.join('late', id, null, 'net-3').res).toEqual(FULL)
+    watch(1, 20)
+  })
+
+  test.each([['空いた席に座る', false], ['自分の席に戻る', true]])('観戦していた人が席に着いたら、人数に入らない: %s', (_, isOwner) => {
+    rooms.leave('host', true) // 部屋を作った人が離れている間は、対局が始まらない
+    const { res } = rooms.join('guest', id, null, 'net-2')
+    rooms.join('again', id, WATCH_ONLY, 'net-2')
+    rooms.leave('guest', true)
+    const token = isOwner && res.success ? res.token : null
+    expect(rooms.join('again', id, token, 'net-2').res).toMatchObject({ color: 'white' })
+    watch(1, 20)
+    expect(rooms.join('late', id, null, 'net-3').res).toEqual(FULL)
+  })
+})
+
+test('無い部屋と、待つものが無い部屋は、片付ける時刻が無く、片付けても何も起きない', () => {
+  for (const roomId of ['NOROOM', id]) {
+    expect(rooms.nextDeadline(roomId)).toBeNull()
+    expect(rooms.expire(roomId)).toBeNull()
+  }
+  expect(rooms.size).toBe(1)
+})
+
+test('決着した後、別々の時刻に切れた2人の席は、切れた順に空き、両方が空くと部屋が閉じる', () => {
+  rooms.join('guest', id, null, 'net-2')
+  rooms.resign('host')
+  rooms.leave('guest', true)
+  pass(400)
+  rooms.leave('host', true)
+  pass(600)
+  expect(rooms.expire(id)).toEqual({ roomId: id, board: false, seats: ['white'], closed: false })
+  expect(rooms.seatStatus(id, 'black')).toEqual({ connected: false, left: false })
+  pass(399)
+  expect(rooms.expire(id)).toBeNull()
+  pass(1)
+  expect(rooms.expire(id)).toMatchObject({ closed: true })
+  expect(rooms.size).toBe(0)
 })
 
 test('相手が切断している間に勝ちの手で決着すると、相手の席は、決着した時から数えて残る', () => {

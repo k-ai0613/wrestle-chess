@@ -67,6 +67,7 @@ describe('ローカル対戦', () => {
 
   test('コマを選ぶと移動先が光り、もう一度押すか、関係ないマスを押すと選択が消える', async () => {
     expect(screen.getByText('コマをタップ')).toBeTruthy()
+    expect(screen.queryByRole('timer')).toBeNull() // 持ち時間は、オンラインだけ
     await tap(2, -2)
     expect(lookAt(2, -2)).toMatchObject({ mark: 'selected', piece: 'black' })
     const moves = movableCells()
@@ -99,8 +100,14 @@ describe('ローカル対戦', () => {
   })
 
   test('光っているマスを押すとコマが動き、動いたマスに印が付いて、相手の番になる', async () => {
+    // 手番の側の、残りのコマの枠だけが目立つ
+    const frames = () => ['黒', '白'].map(name => screen.getByText(name).parentElement!.className)
+    const [active, idle] = frames()
+    expect(active).toContain('bg-yellow-600')
+    expect(idle).not.toContain('bg-yellow-600')
     await tap(2, -2)
     await tap(2, -1)
+    expect(frames()).toEqual([idle, active])
     expect(lookAt(2, -1)).toEqual({ mark: 'plain', piece: 'black', isLast: true })
     expect(lookAt(0, 0).isLast).toBe(false)
     expect(screen.getByText('コマをタップ')).toBeTruthy()
@@ -124,10 +131,18 @@ describe('ローカル対戦', () => {
   })
 
   test('1手も指していなければ、確認なしでリセット・モード変更・メニューができる', async () => {
+    const looks = () => ['押し出し', '整列'].map(name => button(name).className)
+    const [chosen, other] = looks()
+    expect(chosen).toContain('bg-blue-600') // 選んでいるほうが目立つ
+    expect(other).not.toContain('bg-blue-600')
     await press('リセット')
     await press('整列')
     expect(game().pieces).toEqual(createInitialPieces('lineup'))
-    await press('整列') // 今と同じモード
+    expect(looks()).toEqual([other, chosen])
+    await press('押し出し')
+    expect(game().pieces).toEqual(createInitialPieces('wrestle'))
+    expect(looks()).toEqual([chosen, other])
+    await press('押し出し') // 今と同じモード
     await press('メニュー')
     expect(button('ローカル対戦')).toBeTruthy()
   })
@@ -182,6 +197,7 @@ describe('ローカル対戦', () => {
     expect(screen.getByText('黒の勝利！')).toBeTruthy()
     await tap(-4, 4)
     expect(game().selectedPieceIds).toEqual([])
+    expect(screen.getByText('黒').parentElement!.className).toBe(screen.getByText('白').parentElement!.className) // もう誰の番でもない
     await press('リセット')
     expect(dialog()).toBeNull()
     expect(screen.queryByText('黒の勝利！')).toBeNull()
@@ -257,7 +273,6 @@ describe('CPU 対戦', () => {
     await tap(2, -1)
     await press('メニュー')
     await act(async () => fireEvent.click(within(dialog()!).getByRole('button', { name: 'メニュー' })))
-    wait(1000)
     await press('ローカル対戦')
     expect(game()).toMatchObject({ playMode: 'local', currentTurn: 'black', pieces: createInitialPieces() })
     await tap(2, -2)
@@ -336,6 +351,14 @@ describe('Android の戻るボタン', () => {
     expect(dialog()).toBeNull()
     expect(lookAt(2, -1).piece).toBe('black')
     expect(CapacitorApp.exitApp).not.toHaveBeenCalled()
+  })
+
+  test('対局の途中で部屋が無くなってロビーに戻った後は、確認なしでメニューに戻る', async () => {
+    openApp()
+    await press('オンライン対戦')
+    showGame({ lastMoved: [{ q: 0, r: 0 }] }) // 終わった対局の盤が、まだ残っている
+    pressBack()
+    expect(button('ローカル対戦')).toBeTruthy()
   })
 
   test('受け手は1回だけ登録し、画面を閉じるときに外す', async () => {

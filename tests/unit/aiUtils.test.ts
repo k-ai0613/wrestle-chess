@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Difficulty, Piece } from '../../src/types'
 import { getBestMove } from '../../src/utils/aiUtils'
 import { boardOf } from '../support/boards'
@@ -42,7 +42,14 @@ describe('かんたん', () => {
   test('整列では、5個並ぶ手を有力な手とみなす', () => {
     const pieces = boardOf([[4, -4]], [...row(0, -2, -1, 0, 1), [2, 1]])
     withRandom(0.51, 0)
-    expect(getBestMove(pieces, 'white', 'easy', 'lineup')).toEqual({ pieceId: 'white-4', direction: { q: 0, r: -1 } })
+    const makesFive = { pieceId: 'white-4', direction: { q: 0, r: -1 } }
+    expect(getBestMove(pieces, 'white', 'easy', 'lineup')).toEqual(makesFive)
+
+    // 押し出しでは特別扱いせず、有力な手が無いときと同じく、全部の手から選ぶ
+    withRandom(0.51, 0)
+    const move = getBestMove(pieces, 'white', 'easy', 'wrestle')
+    expect(move).not.toBeNull()
+    expect(move).not.toEqual(makesFive)
   })
 })
 
@@ -58,6 +65,35 @@ test.each(SEARCHING)('%s: 次に相手が5個並べるなら、並べさせな�
   const pieces = boardOf([...row(0, -2, -1, 0, 1), [2, 1]], [[3, -1], [-4, 4]])
   const move = getBestMove(pieces, 'white', difficulty, 'lineup')
   expect(move).toEqual({ pieceId: 'white-0', direction: { q: -1, r: 1 } })
+})
+
+describe('先を読む長さ', () => {
+  beforeEach(() => void vi.spyOn(performance, 'now').mockReturnValue(0)) // 時間切れにしない
+
+  test('負けが避けられないときは、すぐに負ける手でなく、いちばん長く粘れる手を選ぶ', () => {
+    // 黒は (2,1) を (2,0) へ動かすと5個並ぶ。そこをふさいでも、(-3,2) が2手で (-3,0) に着く
+    const lineup = boardOf([...row(0, -2, -1, 0, 1), [2, 1], [-3, 2]], [[3, -1], [4, -4]])
+    expect(getBestMove(lineup, 'white', 'expert', 'lineup')).toEqual({ pieceId: 'white-0', direction: { q: -1, r: 1 } })
+
+    // 白は残り9個で、次に (-4,0) を落とされると負け。逃がしても、黒が (1,0) を (2,0) へ動かすと2か所を同時に狙われる
+    const wrestle = boardOf(
+      [[-3, 0], [-2, 0], [3, 0], [3, -1], [1, 0], ...row(4, -4, -3, -2), ...row(3, -4, -3)],
+      [[-4, 0], [4, 0], [4, -2], ...row(-3, 0, 1, 2), ...row(-2, 0, 1), [0, -1]]
+    )
+    expect(getBestMove(wrestle, 'white', 'expert')).toMatchObject({ pieceId: 'white-0' })
+  })
+
+  test('負けているときは、引き分けまで読める所に来たら、押し出すより引き分けを選ぶ', () => {
+    // 白は残り9個、黒は12個。白は (4,0) の黒を押し出せて、黒に押し出せるコマは無い
+    const behind = boardOf(
+      [[4, 0], ...row(-4, 0, 1, 2, 3, 4), ...row(-3, -1, 0, 1, 2, 3), [0, -2]],
+      [...row(0, 2, 3), ...row(4, -4, -3, -2, -1, 0), ...row(3, -3, -2)]
+    )
+    const pushesOut = (difficulty: Difficulty, quiet: number) => isPushOut(getBestMove(behind, 'white', difficulty, 'wrestle', quiet), behind)
+    expect(pushesOut('normal', 147)).toBe(true) // 2手先では、まだ引き分け（150手）に届かない
+    expect(pushesOut('normal', 148)).toBe(false)
+    expect(pushesOut('hard', 147)).toBe(false)
+  })
 })
 
 describe('制限時間', () => {

@@ -1,4 +1,5 @@
 import type { AddressInfo } from 'node:net'
+import timers from 'node:timers'
 import { act, screen } from '@testing-library/react'
 import type { ManagerOptions, Socket, SocketOptions } from 'socket.io-client'
 import { expect, onTestFinished, vi } from 'vitest'
@@ -43,11 +44,26 @@ export async function startServer(limits: Omit<Parameters<typeof createGameServe
   return opened
 }
 
+// サーバーの生存確認（ping）だけは、グローバルでなく node:timers の時計で動く。止めた時計で一緒に進むよう、同じものに向ける
+Object.assign(timers, {
+  setTimeout: (callback: () => void, ms: number) => globalThis.setTimeout(callback, ms),
+  clearTimeout: (timer: number) => globalThis.clearTimeout(timer),
+})
+
 // 時計を止める。画面とサーバーの両方が、この時計で動く（画面を開く前に呼ぶ。終わったら vi.useRealTimers）
 export const stopClock = () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
 }
 export const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+// 時計を1秒ずつ進め、そのたびにサーバーとの往復を1回待つ。「つなぎ直さない」のように、起きないことを確かめるときに使う
+// （一度に進めると、起きるはずのことも、通信が済む前に時間切れになって起きない）
+export async function advanceSlowly(seconds: number) {
+  for (let i = 0; i < seconds; i++) {
+    await advance(1_000)
+    await roomCount()
+  }
+}
 
 export const roomCount = async (): Promise<number> => {
   const res = await fetch(`${url}/health`)

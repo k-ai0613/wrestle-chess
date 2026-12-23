@@ -34,6 +34,9 @@ const AXES = [
   lines: range.map(n => cells.filter(c => same(c) === n).sort((a, b) => order(a) - order(b)).map(c => c.key)),
 }))
 
+// 5マスの並びの全部（75通り）
+export const FIVES = AXES.flatMap(axis => axis.lines).flatMap(line => line.slice(4).map((_, i) => line.slice(i, i + 5)))
+
 // key のマスを通る列を、direction の向きに並べて返す
 function lineThrough(key: string, [dq, dr]: number[]): string[] {
   const forward = AXES.find(axis => axis.along === `${dq},${dr}`)

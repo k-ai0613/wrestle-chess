@@ -50,13 +50,14 @@ test('盤の中と外を見分ける', () => {
 })
 
 test('同じ直線の上にあるときだけ、向きが決まる', () => {
+  const from = at(1, -2)
   for (const direction of HEX_DIRECTIONS) {
-    const far = at(direction.q * 3, direction.r * 3)
-    expect(isInLine(at(0, 0), far)).toBe(true)
-    expect(getDirection(at(0, 0), far)).toEqual(direction)
+    const far = at(from.q + direction.q * 3, from.r + direction.r * 3)
+    expect(isInLine(from, far)).toBe(true)
+    expect(getDirection(from, far)).toEqual(direction)
   }
-  expect(isInLine(at(0, 0), at(1, 1))).toBe(false)
-  expect(getDirection(at(0, 0), at(1, 1))).toBeNull()
+  expect(isInLine(from, at(2, -1))).toBe(false)
+  expect(getDirection(from, at(2, -1))).toBeNull()
   expect(getDirection(at(2, 1), at(2, 1))).toBeNull()
 })
 

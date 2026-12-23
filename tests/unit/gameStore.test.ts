@@ -17,6 +17,10 @@ beforeEach(() => {
   useGameStore.setState(createInitialGameState())
 })
 
+test('開いた直後は、押し出しモードの初期配置で、黒の番', () => {
+  expect(useGameStore.getInitialState()).toMatchObject({ ...createInitialGameState(), gameMode: 'wrestle', pieces: createInitialPieces('wrestle') })
+})
+
 describe('コマの選択', () => {
   test('手番の色のコマだけを選べて、選び直すと入れ替わる', () => {
     store().selectPiece(whiteFront)
@@ -42,6 +46,10 @@ describe('コマの選択', () => {
     useGameStore.setState({ winner: null, playMode: 'cpu', currentTurn: 'white' })
     store().selectPiece(whiteFront)
     expect(store().selectedPieceIds).toEqual([])
+    useGameStore.setState({ currentTurn: 'black' })
+    store().selectPiece(blackFront)
+    expect(store().selectedPieceIds).toEqual([blackFront])
+    useGameStore.setState({ currentTurn: 'white', selectedPieceIds: [] })
 
     useGameStore.setState({ playMode: 'local' })
     store().selectPiece(whiteFront)

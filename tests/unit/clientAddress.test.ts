@@ -21,7 +21,9 @@ test.each([
   expect(clientNetwork(address)).toBe(network)
 })
 
-test.each([undefined, null, 42, ['203.0.113.7'], '', 'localhost', '203.0.113', '203.0.113.7, 198.51.100.1', '::ffff:999.0.0.1', '2001:db8:::1'])(
-  'アドレスと読めない値は、分からない接続元としてまとめる: %o', address => {
-    expect(clientNetwork(address)).toBe(UNKNOWN_CLIENT)
-  })
+test.each([
+  undefined, null, 42, ['203.0.113.7'], '', 'localhost', '203.0.113', '203.0.113.7, 198.51.100.1',
+  '::ffff:999.0.0.1', '::ffff:203.0.113.7x', 'x::ffff:203.0.113.7', '2001:db8:::1',
+])('アドレスと読めない値は、分からない接続元としてまとめる: %o', address => {
+  expect(clientNetwork(address)).toBe(UNKNOWN_CLIENT)
+})

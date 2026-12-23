@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { useGameStore } from '../../src/store/gameStore'
 import { button, cellAt, hasButton, lookAt, movableCells, openApp, press, showGame, tap } from '../support/app'
-import { Player, cut, eventually, seatRecords, sees, startAsBlack, startAsWhite, startServer } from '../support/online'
+import { Player, appSocket, cut, eventually, seatRecords, sees, silence, startAsBlack, startAsWhite, startServer } from '../support/online'
 
 vi.mock('socket.io-client', async original => (await import('../support/online')).tap(await original()))
 
@@ -15,6 +15,7 @@ const timer = () => screen.queryByRole('timer')?.textContent ?? null
 const isDisabled = (name: string) => (button(name) as HTMLButtonElement).disabled
 const dialog = () => screen.queryByRole('dialog')
 const answer = (name: string) => act(async () => { fireEvent.click(within(dialog()!).getByRole('button', { name })) })
+const myRole = () => screen.getByText('あなた:').nextElementSibling!.textContent
 const BLACK_MOVES = async () => {
   await tap(2, -2)
   await tap(2, -1)
@@ -38,6 +39,8 @@ describe('指す', () => {
   test('自分の手はサーバーを通って動き、相手の手も映り、両方の盤が一致する', async () => {
     const { rival } = await startAsBlack()
     await inSync(rival)
+    expect(myRole()).toBe('黒')
+    expect(hasButton('もう一度')).toBe(false) // 再戦は、決着してから
     await BLACK_MOVES()
     expect(lookAt(2, -1)).toMatchObject({ piece: 'black', isLast: true })
     await inSync(rival)
@@ -115,6 +118,7 @@ describe('決着', () => {
   test('手番の相手の接続が切れているときは、1分より前でも残り時間を出す。1局目の最初の手は10分、その後は3分', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }) // 表示の更新を止め、手番が替わった瞬間の表示を見る
     const { rival } = await startAsWhite()
+    expect(myRole()).toBe('白')
     expect(timer()).toBeNull()
     rival.socket.disconnect()
     await sees('相手の接続が切れています')
@@ -173,6 +177,21 @@ describe('再戦', () => {
     await sees('相手の接続が切れています')
     expect(shows('再戦では先手が入れ替わります')).toBe(true)
   })
+
+  test('申し込んだ後に相手の接続が切れても、申し込みは残り、戻った相手が受けると始まる', async () => {
+    const { id, rival } = await startAsBlack()
+    await rival.act('resign')
+    await sees('黒の勝利！')
+    await press('もう一度')
+    await eventually(() => button('相手の返事を待っています'))
+    rival.socket.disconnect()
+    await sees('相手の接続が切れています')
+    expect(hasButton('相手の返事を待っています')).toBe(true)
+    const back = new Player()
+    await back.join(id, rival.room!.token)
+    await back.act('resetGame')
+    await sees('相手の番です')
+  })
 })
 
 describe('相手がいなくなる', () => {
@@ -223,6 +242,22 @@ describe('自分が離れる', () => {
     await eventually(() => expect(rival.room!.seats.black).toEqual({ connected: false, left: true }))
     await eventually(() => expect(seatRecords()).toEqual([]))
     expect(hasButton('対戦に戻る')).toBe(false)
+    await eventually(() => expect(appSocket().connected).toBe(false))
+  })
+
+  test('抜けた直後に、届きかけていた相手の手が届いても、対局の画面に戻らない', async () => {
+    const { rival } = await startAsWhite()
+    const deliver = silence()
+    await rival.move(at(2, -2), at(2, -1))
+    await eventually(() => expect(rival.state!.currentTurn).toBe('white'))
+    await press('メニュー')
+    await answer('抜ける')
+    await act(async () => {
+      deliver()
+      await new Promise(done => { setTimeout(done, 50) }) // 届いた内容は、少し遅れて画面に反映される
+    })
+    expect(hasButton('ローカル対戦')).toBe(true)
+    expect(game().currentTurn).toBe('black') // 盤も、最初の状態のまま
   })
 
   test('抜けた後のローカル対戦に、オンラインの盤面や結果は残らない', async () => {
@@ -317,6 +352,15 @@ describe('対戦に戻る', () => {
     await sees('あなたの番です')
     await eventually(() => expect(other.socket.connected).toBe(false))
     expect(rival.state!.winner).toBeNull()
+
+    // 「対戦に戻る」で開いた画面も、また別の画面で開かれたら譲る。自分からは取り返さない
+    const another = new Player()
+    await another.join(id, token)
+    await sees('同じ対戦を別の画面で開いたため、この画面の接続を終わりました')
+    expect(hasButton('参加中...')).toBe(false)
+    expect(screen.getByPlaceholderText<HTMLInputElement>('ルームIDを入力').value).toBe('')
+    await another.act('resign')
+    await eventually(() => expect(rival.state!.winner).toBe('white'))
   })
 })
 
@@ -330,6 +374,7 @@ describe('観戦', () => {
     openApp(`/?room=${roomId}`)
     await press('ルームに参加')
     await eventually(() => expect(screen.getAllByText('観戦')).toHaveLength(2)) // 自分の立場と、下の案内
+    expect(myRole()).toBe('観戦')
     return { black, white }
   }
 
