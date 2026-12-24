@@ -256,6 +256,51 @@ describe('ローカル対戦', () => {
   })
 })
 
+describe('画面を替えるボタンを続けて押したとき', () => {
+  const clickAt = (name: string, clientX: number, detail = 1) => fireEvent.click(button(name), { detail, clientX, clientY: 200 })
+  const isStarted = () => screen.queryByText('vs CPU (ふつう)') !== null
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    openApp()
+    clickAt('CPU対戦', 300)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  test('同じ場所を続けて押している間は、何回押しても始まらず、間を空ければ始まる', () => {
+    for (const pause of [0, 250, 450, 450]) {
+      vi.advanceTimersByTime(pause)
+      clickAt('ふつう', 310) // 指では、押した場所が少しずれる
+      expect(isStarted()).toBe(false)
+    }
+    vi.advanceTimersByTime(500)
+    clickAt('ふつう', 310)
+    expect(isStarted()).toBe(true)
+  })
+
+  test.each([['別の場所を押せば', 340, 1], ['場所の無いクリック（キーボードなど）なら', 300, 0]])('%s、すぐに始まる', (_how, x, detail) => {
+    clickAt('ふつう', x, detail)
+    expect(isStarted()).toBe(true)
+  })
+
+  test('難易度の「戻る」を続けて押しても、メニューの同じ場所のボタンは開かない', () => {
+    vi.advanceTimersByTime(500)
+    clickAt('戻る', 300)
+    clickAt('このゲームについて', 310)
+    expect(hasButton('ローカル対戦')).toBe(true)
+  })
+
+  test('画面が替わらないボタンは、続けて押した分だけ働く', () => {
+    vi.advanceTimersByTime(500)
+    clickAt('戻る', 300)
+    vi.advanceTimersByTime(500)
+    clickAt('EN', 300)
+    clickAt('JP', 300)
+    expect(hasButton('EN')).toBe(true)
+  })
+})
+
 describe('CPU 対戦', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

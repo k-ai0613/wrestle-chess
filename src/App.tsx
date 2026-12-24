@@ -52,6 +52,22 @@ function App() {
     if (shownMode.current !== appPlayMode) window.scrollTo(0, 0);
     shownMode.current = appPlayMode;
   }, [appPlayMode]);
+  // メニューと難易度の画面には、前の画面で押したのと同じ場所にボタンが出ることがある。続けて押した2回目は、それに当てない
+  // （0.5秒は、Windows のダブルクリックの間隔）。クリックの回数（detail）は、指では2回目も1のブラウザがあるので、
+  // 時刻と場所で見分ける。detail が0なのは、キーボードなど、場所の無いクリック
+  const lastPress = useRef({ at: 0, x: 0, y: 0, mode: appPlayMode });
+  const skipRepeat = useEffectEvent((e: MouseEvent) => {
+    const { at, x, y, mode } = lastPress.current;
+    const isRepeat = e.detail > 0 && mode !== appPlayMode && (appPlayMode === 'menu' || appPlayMode === 'cpu-select')
+      && e.timeStamp - at < 500 && Math.hypot(e.clientX - x, e.clientY - y) < 30;
+    lastPress.current = { at: e.timeStamp, x: e.clientX, y: e.clientY, mode: isRepeat ? mode : appPlayMode };
+    if (isRepeat) e.stopPropagation();
+  });
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => skipRepeat(e);
+    window.addEventListener('click', onClick, true);
+    return () => window.removeEventListener('click', onClick, true);
+  }, []);
 
   const {
     pieces,
@@ -334,7 +350,7 @@ function App() {
   // CPU難易度選択画面
   if (appPlayMode === 'cpu-select') {
     return (
-      <div className="ignore-double-press min-h-screen bg-gray-900 flex flex-col items-center justify-center p-4">
+      <div className="min-h-screen bg-gray-900 flex flex-col items-center justify-center p-4">
         <h1 className="text-2xl sm:text-3xl font-bold text-white mb-6">{t.selectDifficulty}</h1>
 
         <div className="flex flex-col gap-2 sm:gap-3 w-48 sm:w-56">

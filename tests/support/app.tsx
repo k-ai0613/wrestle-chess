@@ -21,7 +21,10 @@ export function openApp(url = '/', browserLanguage = 'ja-JP') {
 // 時計を止めたテストでも動くように、操作の間の待ちを入れない
 export const user = userEvent.setup({ delay: null })
 export const button = (name: string | RegExp) => screen.getByRole('button', { name })
-export const press = (name: string | RegExp) => user.click(button(name))
+// ボタンごとに違う場所を押す。同じ場所をすぐに押すと、画面は「続けて押した」とみなすことがある
+let pressX = 0
+export const press = (name: string | RegExp) =>
+  user.pointer({ keys: '[MouseLeft]', target: button(name), coords: { clientX: (pressX += 100), clientY: 0 } })
 export const hasButton = (name: string | RegExp) => screen.queryByRole('button', { name }) !== null
 
 export const cellAt = (q: number, r: number) =>

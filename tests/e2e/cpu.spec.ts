@@ -1,13 +1,18 @@
+import type { Page } from '@playwright/test'
 import { createInitialGameState } from '../../src/utils/gameRules'
 import { nextStates } from '../support/boards'
 import { boardText } from '../support/golden'
 import { cell, expect, move, playMove, press, readBoard, selectedCells, test } from './fixtures'
 
+// 難易度のボタンの左端を押す。「CPU対戦」を押したのと同じ場所をすぐに押すと、続けて押したとみなされて始まらない
+const choose = (page: Page, level: string) =>
+  page.getByRole('button', { name: level, exact: true }).click({ position: { x: 5, y: 5 } })
+
 for (const level of ['かんたん', 'ふつう', 'むずかしい', 'エキスパート']) {
   test(`CPU（${level}）は、こちらの手のたびに、ルールどおりの手を1手だけ返す`, async ({ page }) => {
     await page.goto('/')
     await press(page, 'CPU対戦')
-    await press(page, level)
+    await choose(page, level)
     let state = createInitialGameState('wrestle')
     for (let turn = 0; turn < 3; turn++) {
       const { pieceId, to } = nextStates(state)[turn]
@@ -30,15 +35,15 @@ for (const how of ['マウス', '指']) {
     if (how === 'マウス') await page.mouse.dblclick(...place)
     else await Promise.all([page.touchscreen.tap(...place), page.touchscreen.tap(...place)])
     await expect(page.getByRole('heading', { name: '難易度を選択' })).toBeVisible()
-    await press(page, 'かんたん')
-    await expect(page.getByText('vs CPU (かんたん)')).toBeVisible()
+    await choose(page, 'ふつう')
+    await expect(page.getByText('vs CPU (ふつう)')).toBeVisible()
   })
 }
 
 test('CPU 対戦の後にローカル対戦を始めると、白も人が動かせる', async ({ page }) => {
   await page.goto('/')
   await press(page, 'CPU対戦')
-  await press(page, 'かんたん')
+  await choose(page, 'かんたん')
   await press(page, 'メニュー')
   await press(page, 'ローカル対戦')
   await move(page, [2, -2], [2, -1])
