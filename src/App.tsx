@@ -334,11 +334,7 @@ function App() {
   // CPU難易度選択画面
   if (appPlayMode === 'cpu-select') {
     return (
-      <div
-        // メニューの「CPU対戦」を続けて押した2回目は、同じ場所に出る難易度のボタンに当てない
-        onClickCapture={(e) => { if (e.detail > 1) e.stopPropagation(); }}
-        className="min-h-screen bg-gray-900 flex flex-col items-center justify-center p-4"
-      >
+      <div className="ignore-double-press min-h-screen bg-gray-900 flex flex-col items-center justify-center p-4">
         <h1 className="text-2xl sm:text-3xl font-bold text-white mb-6">{t.selectDifficulty}</h1>
 
         <div className="flex flex-col gap-2 sm:gap-3 w-48 sm:w-56">

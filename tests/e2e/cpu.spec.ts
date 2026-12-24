@@ -21,13 +21,19 @@ for (const level of ['かんたん', 'ふつう', 'むずかしい', 'エキス�
   })
 }
 
-test('「CPU対戦」を2回続けて押しても、難易度を選ぶまで始まらない', async ({ page }) => {
-  await page.goto('/')
-  await page.getByRole('button', { name: 'CPU対戦' }).dblclick()
-  await expect(page.getByRole('heading', { name: '難易度を選択' })).toBeVisible()
-  await press(page, 'かんたん')
-  await expect(page.getByText('vs CPU (かんたん)')).toBeVisible()
-})
+for (const how of ['マウス', '指']) {
+  test(`「CPU対戦」を${how}で2回続けて押しても、難易度を選ぶまで始まらない`, async ({ newPlayer }) => {
+    const page = await newPlayer({ hasTouch: how === '指' })
+    await page.goto('/')
+    const { x, y, width, height } = (await page.getByRole('button', { name: 'CPU対戦' }).boundingBox())!
+    const place = [x + width / 2, y + height / 2] as const
+    if (how === 'マウス') await page.mouse.dblclick(...place)
+    else await Promise.all([page.touchscreen.tap(...place), page.touchscreen.tap(...place)])
+    await expect(page.getByRole('heading', { name: '難易度を選択' })).toBeVisible()
+    await press(page, 'かんたん')
+    await expect(page.getByText('vs CPU (かんたん)')).toBeVisible()
+  })
+}
 
 test('CPU 対戦の後にローカル対戦を始めると、白も人が動かせる', async ({ page }) => {
   await page.goto('/')

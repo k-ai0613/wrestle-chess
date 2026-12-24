@@ -113,6 +113,17 @@ body {
   }
 }
 
+/* 前の画面のボタンを続けて押した2回目が、同じ場所に出たボタンに当たらないよう、出た直後は押せなくする */
+@keyframes ignore-press {
+  from, to {
+    pointer-events: none;
+  }
+}
+
+.ignore-double-press {
+  animation: ignore-press 0.4s;
+}
+
 /* 勝利表示のアニメーション */
 .winner-banner {
   animation: bounce-in 0.5s ease-out;
