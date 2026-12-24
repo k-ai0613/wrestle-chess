@@ -117,7 +117,7 @@ export function isValidGameState(state: unknown): state is GameState {
 
 // 対戦サーバーの応答の検証。画面とサーバーの版がずれたときに、画面が壊れないようにする
 const ERROR_CODES: readonly OnlineErrorCode[] =
-  ['ROOM_NOT_FOUND', 'ROOM_FULL', 'TOO_MANY_ROOMS', 'INVALID_REQUEST', 'SERVER_BUSY'];
+  ['ROOM_NOT_FOUND', 'ROOM_FULL', 'SEAT_TAKEN', 'TOO_MANY_ROOMS', 'INVALID_REQUEST', 'SERVER_BUSY'];
 
 function isSeatStatus(status: unknown): boolean {
   if (!status || typeof status !== 'object') return false;

@@ -24,13 +24,14 @@ async function serve(options: Partial<Options> = {}) {
   cleanups.push(() => server.close());
   const url = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
 
-  const open = (extraHeaders: Record<string, string> = {}): Client => {
-    const client: Client = io(url, { forceNew: true, reconnection: false, transports: ['websocket'], ackTimeout: 1500, extraHeaders });
+  const open = (extraHeaders: Record<string, string> = {}, auth: Record<string, unknown> = {}): Client => {
+    const client: Client = io(url, { forceNew: true, reconnection: false, transports: ['websocket'], ackTimeout: 1500, extraHeaders, auth });
     cleanups.push(() => void client.disconnect());
+    client.on('areYouThere', reply => reply());
     return client;
   };
-  const connect = async (extraHeaders?: Record<string, string>) => {
-    const client = open(extraHeaders);
+  const connect = async (extraHeaders?: Record<string, string>, auth?: Record<string, unknown>) => {
+    const client = open(extraHeaders, auth);
     await new Promise<void>((resolve, reject) => {
       client.on('connect', resolve);
       client.on('connect_error', reject);
@@ -51,6 +52,7 @@ async function serve(options: Partial<Options> = {}) {
 const create = async (c: Client) => (await c.emitWithAck('createRoom', 'wrestle')) as Entered;
 const join = async (c: Client, id: string, token: string | null = null) =>
   (await c.emitWithAck('joinRoom', id, token)) as Entered;
+const comeBack = async (c: Client, room: Entered) => (await c.emitWithAck('returnToSeat', room.roomId, room.token!)) as Entered;
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const LATE = Symbol('late');
 const within = <T>(promise: Promise<T>, ms = 1500) => Promise.race([promise, wait(ms).then(() => LATE)]) as Promise<T>;
@@ -257,6 +259,81 @@ test('同じ席を別の画面で開くと、古い画面の接続は切れる',
   assert.equal((await join(second, room.roomId, room.token)).color, 'black');
   assert.equal(await reason, 'io server disconnect');
   assert.deepEqual(await second.emitWithAck('move', ...OPENING), { success: true });
+});
+
+test('自動で戻るときは、ほかの画面がいる席を取らない。断られた人が退室しても、席は空かない', async () => {
+  const { connect, startGame } = await serve();
+  const { black, white, room } = await startGame();
+  const late = await connect();
+  assert.deepEqual(await comeBack(late, room), { success: false, error: 'SEAT_TAKEN' });
+  assert.deepEqual(await late.emitWithAck('leaveRoom'), { success: false });
+  assert.deepEqual(await black.emitWithAck('move', ...OPENING), { success: true });
+
+  // 席にだれもいなくなれば戻れる。続けて退室すれば、席が空いて負けになる
+  const isGone = within(new Promise<unknown>(resolve => white.once('playerStatus', resolve)));
+  black.disconnect();
+  await isGone;
+  const result = nextState(white);
+  assert.equal((await comeBack(late, room)).color, 'black');
+  assert.deepEqual(await late.emitWithAck('leaveRoom'), { success: true });
+  assert.equal((await result).endReason, 'left');
+});
+
+test('自動で戻るとき、席に残っているのが同じ画面の前の接続なら、席に戻り、前の接続は切れる', async () => {
+  const { connect } = await serve();
+  const before = await connect({}, { tab: 'a' });
+  const room = await create(before);
+  for (const auth of [{ tab: 'b' }, {}]) {
+    assert.deepEqual(await comeBack(await connect({}, auth), room), { success: false, error: 'SEAT_TAKEN' });
+  }
+  const reason = within(new Promise<string>(resolve => before.once('disconnect', resolve)));
+  assert.equal((await comeBack(await connect({}, { tab: 'a' }), room)).color, 'black');
+  assert.equal(await reason, 'io server disconnect');
+});
+
+test('自動で戻るとき、席に残っている別の画面が返事をしなければ、もういないとみて席に戻る', async () => {
+  const { connect, startGame } = await serve({ askMs: 200 });
+  const { black, room } = await startGame();
+  black.off('areYouThere'); // 電波が切れて、サーバーがまだ気づいていない
+  const reason = within(new Promise<string>(resolve => black.once('disconnect', resolve)));
+  const back = await connect();
+  assert.equal((await comeBack(back, room)).color, 'black');
+  assert.equal(await reason, 'io server disconnect');
+  assert.deepEqual(await back.emitWithAck('move', ...OPENING), { success: true });
+  // 戻った後の退室は、ふつうの退室と同じく、操作の回数を使い切っていても受け付ける
+  for (let i = 0; i < 60; i++) back.emit('move', ...OPENING, () => {});
+  assert.deepEqual(await back.emitWithAck('leaveRoom'), { success: true });
+});
+
+test('別の画面の返事を待つ間に、ほかの画面が席に着けば譲り、戻ろうとした人が切れれば何も変わらない', async () => {
+  const { connect, startGame } = await serve({ askMs: 200 });
+  const { black, room } = await startGame();
+  black.off('areYouThere');
+  const asked = () => within(new Promise<void>(resolve => black.once('areYouThere', () => resolve())));
+  const gone = await connect();
+  gone.emit('returnToSeat', room.roomId, room.token!, () => {});
+  await asked();
+  gone.disconnect();
+  await wait(400);
+  assert.equal(black.connected, true);
+
+  const reply = comeBack(await connect(), room);
+  await asked();
+  const other = await connect();
+  assert.equal((await join(other, room.roomId, room.token)).color, 'black');
+  assert.deepEqual(await reply, { success: false, error: 'SEAT_TAKEN' });
+  assert.equal(other.connected, true);
+});
+
+test('別の画面の返事を待つ間に退室しても、席に戻れるかが決まってから扱われ、席は残らない', async () => {
+  const { connect, startGame } = await serve({ askMs: 200 });
+  const { black, white, room } = await startGame();
+  black.off('areYouThere');
+  const back = await connect();
+  const result = nextState(white);
+  const [entered, left] = await Promise.all([comeBack(back, room), back.emitWithAck('leaveRoom')]);
+  assert.deepEqual([entered.color, left], ['black', { success: true }]);
+  assert.equal((await result).endReason, 'left');
 });
 
 test('1つの接続元が同時に持てる部屋の数には上限がある', async () => {
@@ -538,6 +615,17 @@ test('1つの回線の操作は、10秒に600回までは切らない', async ()
   await wait(200);
   assert.equal(client.connected, true);
   client.emit('leaveRoom', () => {});
+  await wait(200);
+  assert.equal(client.connected, false);
+});
+
+test('別の画面の返事を待つ間に送った退室も、操作の回数に数える', async () => {
+  const { connect, startGame } = await serve();
+  const { black, room } = await startGame();
+  black.off('areYouThere');
+  const client = await connect();
+  client.emit('returnToSeat', room.roomId, room.token!, () => {});
+  for (let i = 0; i < 600; i++) client.emit('leaveRoom', () => {});
   await wait(200);
   assert.equal(client.connected, false);
 });

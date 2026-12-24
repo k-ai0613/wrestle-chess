@@ -29,14 +29,18 @@ export type RoomResponse =
 export type ActionResponse = { success: boolean };
 
 export type OnlineErrorCode =
-  | 'ROOM_NOT_FOUND' | 'ROOM_FULL' | 'TOO_MANY_ROOMS' | 'INVALID_REQUEST' | 'SERVER_BUSY';
+  | 'ROOM_NOT_FOUND' | 'ROOM_FULL' | 'SEAT_TAKEN' | 'TOO_MANY_ROOMS' | 'INVALID_REQUEST' | 'SERVER_BUSY';
 
 export interface ClientToServerEvents {
   createRoom: (gameMode: GameMode, callback: (res: RoomResponse) => void) => void;
   // token: 席の合言葉。初めて入るときは、端末が作った合言葉（16進32桁）を渡すと、その合言葉の席になる。
   // null ならサーバーが作る
   joinRoom: (roomId: string, token: string | null, callback: (res: RoomResponse) => void) => void;
-  leaveRoom: (callback?: (res: ActionResponse) => void) => void; // 対局中なら負けになる
+  // 自動のつなぎ直しで席に戻る。joinRoom と違い、同じ席にほかの画面がいれば（areYouThere に返事をすれば）、取らずに SEAT_TAKEN を返す。
+  // 前の接続が残っているだけなら戻れるよう、どの画面かは、つなぐときの auth.tab で見分ける
+  returnToSeat: (roomId: string, token: string, callback: (res: RoomResponse) => void) => void;
+  // 対局中なら負けになる。部屋にいなければ、何もせずに失敗を返す
+  leaveRoom: (callback?: (res: ActionResponse) => void) => void;
   move: (pieceId: string, to: HexCoord, callback: (res: ActionResponse) => void) => void;
   resign: (callback: (res: ActionResponse) => void) => void;
   resetGame: (callback: (res: ActionResponse) => void) => void; // 再戦の申し込み。両者がそろうと始まる
@@ -47,4 +51,6 @@ export interface ServerToClientEvents {
   playerStatus: (status: SeatStatus & { color: PieceColor }) => void;
   rematchOffered: (color: PieceColor) => void;
   roomClosed: () => void;
+  // 同じ席に、ほかの画面が自動で戻ろうとしている。返事が無ければ、もういないとみて、その画面に席を渡す
+  areYouThere: (reply: () => void) => void;
 }

@@ -141,13 +141,25 @@ export class RoomManager {
 
   // 席の合言葉を持っているか（持っていれば、その席に戻れる）
   holdsSeat(roomId: unknown, token: unknown): boolean {
-    const room = typeof roomId === 'string' ? this.rooms.get(roomId) : undefined;
-    return typeof token === 'string' && COLORS.some(c => room?.seats[c]?.token === token);
+    return this.seatOf(roomId, token) !== undefined;
   }
 
+  // 合言葉の席に残っている接続
+  holderOf(roomId: unknown, token: unknown): string | undefined {
+    return this.seatOf(roomId, token)?.socketId ?? undefined;
+  }
+
+  private seatOf(roomId: unknown, token: unknown): Seat | undefined {
+    const room = typeof roomId === 'string' ? this.rooms.get(roomId) : undefined;
+    const seats = room ? COLORS.map(c => room.seats[c]) : [];
+    return seats.find(seat => typeof token === 'string' && seat?.token === token) ?? undefined;
+  }
+
+  // mayReplace: 同じ席に残っている接続から、席を取ってよいか
   // replaced: 同じ席に残っていた古い接続（あれば、呼び出し側が切る）
   join(
-    socketId: string, roomId: unknown, token: unknown, client: string
+    socketId: string, roomId: unknown, token: unknown, client: string,
+    mayReplace: (holder: string) => boolean = () => true
   ): { res: RoomResponse; change: Change | null; replaced: string | null } {
     const answer = (res: RoomResponse) => ({ res, change: null, replaced: null });
     if (typeof roomId !== 'string') return answer(fail('INVALID_REQUEST'));
@@ -162,6 +174,7 @@ export class RoomManager {
       if (color) {
         // 電波の切り替わりなどで、古い接続の切断より先に戻ってくることがある。席は新しい接続に渡す
         const replaced = room.seats[color]!.socketId;
+        if (replaced && !mayReplace(replaced)) return answer(fail('SEAT_TAKEN'));
         if (replaced) this.roomOfSocket.delete(replaced);
         room.spectators.delete(socketId);
         room.seats[color]!.socketId = socketId;

@@ -184,7 +184,7 @@ test('どの操作にどんな形のものを送られても、サーバーは�
     player.emit('move', a, OPENING[1], reply);
     player.emit('move', OPENING[0], a, reply);
   }
-  for (const event of ['createRoom', 'joinRoom', 'move', 'resign', 'resetGame', 'leaveRoom']) {
+  for (const event of ['createRoom', 'joinRoom', 'returnToSeat', 'move', 'resign', 'resetGame', 'leaveRoom']) {
     const raw = (await connect()) as unknown as Raw; // 1つの回線の操作は60回までなので、分ける
     raw.emit(event);
     for (const a of junk) {

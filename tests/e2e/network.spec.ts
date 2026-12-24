@@ -6,6 +6,7 @@ import { expect, expectBoard, move, press, readBoard, startMatch, test } from '.
 async function controlNetwork(page: Page) {
   let isDown = false
   let hidesNextReply = false
+  let held: (() => void)[] | null = null // 止めてある返事
   let waiting: (() => void)[] = []
   const open = new Set<WebSocketRoute>()
   await page.route(/\/socket\.io\//, route => (isDown ? route.abort() : route.continue()))
@@ -16,6 +17,7 @@ async function controlNetwork(page: Page) {
     server.onMessage(message => {
       const isReply = message.toString().startsWith('43') // 送った操作への返事
       if (isReply && hidesNextReply) hidesNextReply = false
+      else if (isReply && held) held.push(() => ws.send(message))
       else ws.send(message)
     })
   })
@@ -31,6 +33,13 @@ async function controlNetwork(page: Page) {
       waiting = []
     },
     hideNextReply: () => { hidesNextReply = true },
+    // 返事を、離すまで画面に届けない
+    holdReplies: () => { held = [] },
+    heldReplies: () => held?.length,
+    releaseReplies() {
+      for (const deliver of held ?? []) deliver()
+      held = null
+    },
   }
 }
 
@@ -125,6 +134,34 @@ test('別のタブで戻った後に両方のタブが切れ、前のタブが�
   await expect(page.getByText('同じ対戦を別の画面で開いたため、この画面の接続を終わりました')).toBeVisible()
   await move(using, [2, -2], [2, -1])
   await expect(guest.getByText('あなたの番です')).toBeVisible()
+})
+
+test('別のタブで続けている間に、前のタブがつなぎ直した直後に抜けても、使っているタブの席は残り、再読み込みの後も戻れる', async ({ page, newPlayer }) => {
+  const network = await controlNetwork(page)
+  const guest = await newPlayer()
+  await startMatch(page, guest)
+  await network.cut()
+  await expect(page.getByText('再接続しています...')).toBeVisible()
+  const using = await page.context().newPage()
+  await using.goto('/')
+  await press(using, '対戦に戻る')
+  await expect(using.getByText('あなたの番です')).toBeVisible()
+
+  await press(page, 'メニュー')
+  network.holdReplies()
+  network.restore()
+  await expect.poll(network.heldReplies, RECOVERY).toBe(1) // 席に戻れたかの返事
+  await press(page, '抜ける')
+  await expect.poll(network.heldReplies).toBe(2) // 退室の返事
+  network.releaseReplies()
+  await expect(page.getByRole('button', { name: '対戦に戻る' })).toBeVisible()
+
+  await move(using, [2, -2], [2, -1])
+  await expect(guest.getByText('あなたの番です')).toBeVisible()
+  await using.reload()
+  await press(using, '対戦に戻る')
+  await expect(using.getByText('相手の番です')).toBeVisible()
+  await expect(guest.getByText('相手の接続が切れています')).toBeHidden()
 })
 
 test('WebSocket が使えない回線でも、HTTP だけで最後まで対戦できる', async ({ page, newPlayer, browserName }) => {

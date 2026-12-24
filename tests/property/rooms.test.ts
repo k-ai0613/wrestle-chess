@@ -35,7 +35,7 @@ interface Room {
 
 // who は操作する人。aim が true なら、その操作に意味がある人の中から選ぶ
 interface By { who: number; aim: boolean }
-type Key = 'saved' | 'none' | 'made' | 'wrong' | 'watch' // 入るときに渡す合言葉
+type Key = 'saved' | 'back' | 'none' | 'made' | 'wrong' | 'watch' // 入るときに渡す合言葉。back は、自動のつなぎ直し（ほかの画面がいる席は取らない）
 type Action =
   | By & { kind: 'create'; mode: GameMode; quiet: number }
   | By & { kind: 'join'; room: number; key: Key }
@@ -47,7 +47,7 @@ const by = { who: fc.nat(CLIENTS.length - 1), aim: fc.constantFrom(true, true, t
 const plain = (kind: 'resign' | 'rematch' | 'disconnect' | 'leave') => fc.record({ kind: fc.constant(kind), ...by })
 const action: fc.Arbitrary<Action> = fc.oneof(
   { weight: 6, arbitrary: fc.record({ kind: fc.constant('create'), ...by, mode: fc.constantFrom<GameMode>('wrestle', 'lineup'), quiet: fc.constantFrom(0, 149) }) },
-  { weight: 12, arbitrary: fc.record({ kind: fc.constant('join'), ...by, room: fc.nat(), key: fc.constantFrom<Key>('saved', 'saved', 'none', 'made', 'made', 'wrong', 'watch') }) },
+  { weight: 12, arbitrary: fc.record({ kind: fc.constant('join'), ...by, room: fc.nat(), key: fc.constantFrom<Key>('saved', 'saved', 'back', 'back', 'none', 'made', 'made', 'wrong', 'watch') }) },
   { weight: 4, arbitrary: fc.record({ kind: fc.constant('move'), ...by, pick: fc.nat(), isLegal: fc.boolean() }) },
   { weight: 5, arbitrary: plain('resign') },
   { weight: 7, arbitrary: plain('rematch') },
@@ -59,7 +59,7 @@ const action: fc.Arbitrary<Action> = fc.oneof(
 // 起きたことの回数。空回りしていないことを最後に確かめる
 const happened = {
   started: 0, moved: 0, refused: 0, resigned: 0, left: 0, timedOut: 0, rematched: 0, returned: 0, replaced: 0,
-  watched: 0, evicted: 0, tooMany: 0, busy: 0, inherited: 0, freed: 0, drawn: 0,
+  watched: 0, evicted: 0, tooMany: 0, busy: 0, inherited: 0, freed: 0, drawn: 0, yielded: 0,
 }
 
 class World {
@@ -238,28 +238,36 @@ class World {
 
   join(person: Person, pick: number, key: Key) {
     const saved = [...this.rooms.keys()].filter(id => person.tokens.has(id))
-    const ids = key === 'saved' && saved.length > 0 ? saved : [...this.rooms.keys(), 'NOROOM']
+    const ids = (key === 'saved' || key === 'back') && saved.length > 0 ? saved : [...this.rooms.keys(), 'NOROOM']
     const roomId = ids[pick % ids.length]
     if (person.roomId !== roomId) this.leave(person, false)
 
+    const own = person.tokens.get(roomId) ?? null
     const token = {
-      saved: person.tokens.get(roomId) ?? null, none: null, wrong: 'x'.repeat(32), watch: WATCH_ONLY,
+      saved: own, back: own, none: null, wrong: 'x'.repeat(32), watch: WATCH_ONLY,
       made: (this.madeTokens++).toString(16).padStart(32, '0'),
     }[key]
     const wasIn = person.roomId === roomId ? person.role : null
     const wasStarted = this.manager.getState(roomId) !== null
     const isGuestSeatOpen = !wasStarted && !this.isSeated(roomId, 'white')
-    const { res, change, replaced } = this.watch(() => this.manager.join(this.socketOf(person), roomId, token, person.client), r => [r.change])
+    const { res, change, replaced } = this.watch(
+      () => this.manager.join(this.socketOf(person), roomId, token, person.client, () => key !== 'back'), r => [r.change])
 
     const room = this.rooms.get(roomId)
     if (!room) {
       expect(res).toEqual({ success: false, error: 'ROOM_NOT_FOUND' })
       return
     }
+    const isSeatedHere = wasIn === 'black' || wasIn === 'white'
+    const owned = COLORS.find(c => token !== null && room.seats[c]?.token === token)
+    if (key === 'back' && owned && !isSeatedHere && this.isSeated(roomId, owned)) {
+      expect({ res, change, replaced }).toEqual({ res: { success: false, error: 'SEAT_TAKEN' }, change: null, replaced: null })
+      happened.yielded++
+      return
+    }
     if (!res.success) throw new Error(`入れなかった: ${res.error}`)
 
-    const owned = COLORS.find(c => token !== null && room.seats[c]?.token === token)
-    if (wasIn === 'black' || wasIn === 'white') {
+    if (isSeatedHere) {
       expect(res).toMatchObject({ color: wasIn, token: room.seats[wasIn]!.token }) // もう座っている
     } else if (owned) {
       expect(res).toMatchObject({ color: owned, token }) // 合言葉の席に戻る

@@ -161,7 +161,7 @@ describe('入室の返事の検証', () => {
   })
 
   test('失敗の返事は、知っている理由だけを受け付ける', () => {
-    for (const error of ['ROOM_NOT_FOUND', 'ROOM_FULL', 'TOO_MANY_ROOMS', 'INVALID_REQUEST', 'SERVER_BUSY']) {
+    for (const error of ['ROOM_NOT_FOUND', 'ROOM_FULL', 'SEAT_TAKEN', 'TOO_MANY_ROOMS', 'INVALID_REQUEST', 'SERVER_BUSY']) {
       expect(isValidRoomResponse({ success: false, error })).toBe(true)
     }
     expect(isValidRoomResponse({ success: false, error: 'OTHER' })).toBe(false)

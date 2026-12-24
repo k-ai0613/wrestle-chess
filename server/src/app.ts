@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server as HttpServer } from 'node:http';
 import { Server, type Socket } from 'socket.io';
-import type { ClientToServerEvents, ServerToClientEvents } from '../../src/utils/onlineProtocol';
+import type { ActionResponse, ClientToServerEvents, RoomResponse, ServerToClientEvents } from '../../src/utils/onlineProtocol';
 import { UNKNOWN_CLIENT, clientNetwork } from './clientAddress';
 import { RoomManager, type Change, type RoomLimits } from './rooms';
 
@@ -9,6 +9,7 @@ interface Options extends Partial<RoomLimits> {
   // 中継サーバーが接続元のアドレスを入れるヘッダー。無ければ、直接つないできた相手のアドレスを使う
   clientIpHeader?: string;
   rateWindowMs?: number; // 操作の数を数える区切り
+  askMs?: number; // 席に残っている画面が、まだいるかどうかの返事を待つ時間
 }
 
 const MINUTE = 60_000;
@@ -36,6 +37,7 @@ export function createGameServer({
   roomsPerClient = 20, // 携帯回線や学校では、多くの人が同じアドレスを共有する
   roomsForUnknown = 200,
   rateWindowMs = 10_000,
+  askMs = 3_000,
 }: Options): {
   httpServer: HttpServer;
   close: () => Promise<void>;
@@ -153,14 +155,34 @@ export function createGameServer({
       callback(res);
     });
 
-    socket.on('joinRoom', (roomId, token, callback) => {
+    const join = (
+      roomId: string, token: string | null, callback: (res: RoomResponse) => void, mayReplace?: (holder: string) => boolean
+    ) => {
       if (!accepts(callback) || !(rooms.holdsSeat(roomId, token) || acceptsEntry())) return;
       if (!socket.rooms.has(roomId)) leaveCurrentRoom(false);
-      const { res, change, replaced } = rooms.join(socket.id, roomId, token, client);
+      const { res, change, replaced } = rooms.join(socket.id, roomId, token, client, mayReplace);
       if (res.success) void socket.join(res.roomId);
       callback(res);
       if (replaced) io.in(replaced).disconnectSockets(true);
       if (change) publish(change, socket);
+    };
+    socket.on('joinRoom', (roomId, token, callback) => join(roomId, token, callback));
+
+    const { tab } = socket.handshake.auth;
+    let asking: Promise<void> | null = null;
+    socket.on('returnToSeat', (roomId, token, callback) => {
+      const holder = io.sockets.sockets.get(rooms.holderOf(roomId, token) ?? '');
+      const isSameTab = typeof tab === 'string' && holder?.handshake.auth.tab === tab;
+      if (!holder || isSameTab) return join(roomId, token, callback);
+      if (!accepts(callback)) return;
+      // 電波が切れた画面は、最長20秒、まだつながって見える。いるかどうかを聞いてから決める
+      asking = new Promise(resolve => {
+        holder.timeout(askMs).emit('areYouThere', (error: Error | null) => {
+          asking = null;
+          if (socket.connected) join(roomId, token, callback, id => id === holder.id && error !== null);
+          resolve();
+        });
+      });
     });
 
     socket.on('move', (pieceId, to, callback) => {
@@ -187,9 +209,14 @@ export function createGameServer({
     });
 
     // 部屋にいる人の退室は、頻度の制限に関係なく受け付ける（席を残さないため）
+    const leaveRoom = (callback?: (res: ActionResponse) => void) => {
+      const success = leaveCurrentRoom(false);
+      if ((accepts(callback) || success) && typeof callback === 'function') callback({ success });
+    };
     socket.on('leaveRoom', (callback) => {
-      const left = leaveCurrentRoom(false);
-      if ((accepts(callback) || left) && typeof callback === 'function') callback({ success: true });
+      // 席に戻れるかを聞いている間なら、決まってから退室する。先に退室すると、後から戻った席が残る
+      if (!asking) leaveRoom(callback);
+      else if (accepts(callback)) void asking.then(() => leaveRoom(callback));
     });
     socket.on('disconnect', () => void leaveCurrentRoom(true));
   });

@@ -25,6 +25,9 @@ const PLAY_TIMEOUT_MS = 5_000;
 // 遅い回線でも、退室が届いたことを確かめる
 const LEAVE_TIMEOUT_MS = 20_000;
 
+// どの画面（タブ）からの接続かを、サーバーが見分けるための目印
+const TAB_ID = crypto.getRandomValues(new Uint32Array(4)).join('-');
+
 let socket: GameSocket | null = null;
 export const currentSocket = (): GameSocket | null => socket;
 
@@ -33,6 +36,7 @@ export function getSocket(): GameSocket {
   const created: GameSocket = io(SERVER_URL, {
     autoConnect: false,
     forceNew: true,
+    auth: { tab: TAB_ID },
     // 既定の順（HTTP が先）だと、電波が切れた後のつなぎ直しで、ブラウザが切れた接続を使い回して待たされる
     transports: ['websocket', 'polling'],
     tryAllTransports: true,
@@ -93,6 +97,12 @@ export async function joinRoom(roomId: string, token: string, onReply: OnReply):
   await waitReply(callback => s.emit('joinRoom', roomId, token, callback), onReply);
 }
 
+// 席に戻る。同じ席にほかの画面がいれば、取らずに SEAT_TAKEN が返る
+export async function returnToSeat(roomId: string, token: string, onReply: OnReply): Promise<void> {
+  const s = (await connectedSocket()).timeout(RESPONSE_TIMEOUT_MS);
+  await waitReply(callback => s.emit('returnToSeat', roomId, token, callback), onReply);
+}
+
 // 手・投了・再戦の返事の形が合わなければ、返事が無かったのと同じに扱う
 const checkedAction = (res: ActionResponse): ActionResponse => {
   if (typeof res?.success !== 'boolean') throw new Error('invalid response');
@@ -125,18 +135,18 @@ export function reconnect(): void {
 }
 
 // 退室する。サーバーに届いたのを確かめてから切断する（すぐ切ると、退室でなく切断として扱われることがある）。
-// 待っている間に次の部屋へ入っても混ざらないよう、接続は先に手放す。戻り値は、サーバーに届いたと確かめられたかどうか
+// 待っている間に次の部屋へ入っても混ざらないよう、接続は先に手放す。戻り値は、席が空いたと確かめられたかどうか
 export async function leaveRoom(): Promise<boolean> {
   const leaving = socket;
   socket = null;
   if (!leaving) return false;
-  // 自動でつなぎ直した接続は部屋にいないので、そこから退室を送っても、席は空かないのに成功が返る
+  // 自動でつなぎ直した接続は部屋にいないので、そこから退室を送っても、席は空かない
   leaving.io.reconnection(false);
-  const isDelivered = leaving.connected
-    && await leaving.timeout(LEAVE_TIMEOUT_MS).emitWithAck('leaveRoom').then(() => true, () => false);
+  const hasLeft = leaving.connected
+    && await leaving.timeout(LEAVE_TIMEOUT_MS).emitWithAck('leaveRoom').then(checkedAction).then(res => res.success, () => false);
   abortOpening(leaving);
   leaving.disconnect();
-  return isDelivered;
+  return hasLeft;
 }
 
 // 接続だけを切る。席はサーバーに残る

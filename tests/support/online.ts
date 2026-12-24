@@ -119,6 +119,7 @@ export class Player {
     this.socket = library.io(url, { forceNew: true, transports: ['websocket'] })
     onTestFinished(() => { this.socket.disconnect() })
     this.socket.on('gameState', state => { this.state = state })
+    this.socket.on('areYouThere', reply => reply())
     this.socket.on('rematchOffered', () => { this.isRematchOffered = true })
     this.socket.on('playerStatus', ({ color, connected, left }) => {
       if (this.room) this.room.seats[color] = { connected, left }

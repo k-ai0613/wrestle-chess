@@ -101,6 +101,20 @@ describe('観戦の人数（20人まで）', () => {
   })
 })
 
+test('席にいる接続から取ってはいけないときは断り、席も部屋も変わらない', () => {
+  const { res } = rooms.join('guest', id, null, 'net-2')
+  const token = res.success ? res.token : null
+  const mayReplace = vi.fn(() => false)
+  expect(rooms.join('late', id, token, 'net-2', mayReplace)).toEqual({ res: { success: false, error: 'SEAT_TAKEN' }, change: null, replaced: null })
+  expect(mayReplace).toHaveBeenCalledExactlyOnceWith('guest')
+  expect(rooms.leave('late', false)).toBeNull() // 部屋には入っていない
+  expect(rooms.resign('guest')).toMatchObject({ board: true })
+
+  rooms.leave('guest', true)
+  expect(rooms.join('late', id, token, 'net-2', mayReplace).res).toMatchObject({ color: 'white', token })
+  expect(mayReplace).toHaveBeenCalledOnce() // 席にだれもいなければ、聞かない
+})
+
 test('無い部屋と、待つものが無い部屋は、片付ける時刻が無く、片付けても何も起きない', () => {
   for (const roomId of ['NOROOM', id]) {
     expect(rooms.nextDeadline(roomId)).toBeNull()

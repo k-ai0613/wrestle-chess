@@ -46,6 +46,7 @@ export function OnlineLobby({
   const errorText: Record<NonNullable<typeof error>, string> = {
     ROOM_NOT_FOUND: t.roomNotFound,
     ROOM_FULL: t.roomFull,
+    SEAT_TAKEN: t.takenOver,
     TOO_MANY_ROOMS: t.tooManyRooms,
     SERVER_BUSY: t.serverBusy,
     INVALID_REQUEST: t.connectionError,
