@@ -86,11 +86,12 @@ export function OnlineLobby({
   }, []);
 
   const handleJoin = () => {
-    if (!isValidRoomId(joinRoomId)) {
+    const id = findRoomId(joinRoomId); // 変換が確定する前に、送信されることもある
+    if (!isValidRoomId(id)) {
       setError('INVALID_ROOM_ID');
       return;
     }
-    run('join', onReply => joinWithSavedSeat(joinRoomId, onReply));
+    run('join', onReply => joinWithSavedSeat(id, onReply));
   };
 
   const url = roomId && inviteUrl(roomId);

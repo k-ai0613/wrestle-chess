@@ -211,6 +211,15 @@ describe('部屋に入る', () => {
     expect(idInput().value).toBe('ABC234')
   })
 
+  // スマホの「実行」。変換が確定する前に、送信だけが起きることがある（Chromium で確かめた）
+  test.each(['abc234', 'ＡＢＣ２３４'])('変換を確定しないまま送信しても（%s）、その部屋に参加しようとする', async (typed) => {
+    await startServer()
+    await openLobby()
+    fireEvent.input(idInput(), { target: { value: typed }, isComposing: true })
+    fireEvent.submit(idInput())
+    await sees('ルームが見つかりません')
+  })
+
   test('IDを打って Enter を押すと、参加する', async () => {
     await startServer()
     await openLobby()
