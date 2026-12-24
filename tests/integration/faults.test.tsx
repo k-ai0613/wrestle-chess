@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import { useGameStore } from '../../src/store/gameStore'
 import type { GameState } from '../../src/types'
 import { WATCH_ONLY } from '../../src/utils/onlineProtocol'
+import { saveSeat } from '../../src/utils/seatStorage'
 import { button, hasButton, lookAt, openApp, press, tap, user } from '../support/app'
 import {
   Player, advance, advanceSlowly, appSocket, connectTo, createRoom, cut, eventually, replaceNextReply, roomCount, roomId, seatRecords,
@@ -862,6 +863,65 @@ describe('退室が届いたか分からない', () => {
     await advanceSlowly(6)
     expect(onDisconnect).not.toHaveBeenCalled()
     expect(alertText()).toBeNull()
+  })
+
+  test.each([
+    ['黒', startAsBlack, 'black', 'あなたの番です'], ['白', startAsWhite, 'white', '相手の番です'],
+  ] as const)('%sの画面が切れている間に席に戻った別の画面が、もう閉じていれば、つなぎ直すと自分の席に戻る', async (_name, start, color, turn) => {
+    const { id, rival } = await start()
+    const [{ token }] = seatRecords()
+    cut()
+    await sees('再接続しています...')
+    const other = new Player()
+    await other.join(id, token)
+    await eventually(() => expect(rival.room!.seats[color].connected).toBe(true))
+    vi.setSystemTime(Date.now() + 1_000) // 席の記録は、残した時刻で見分ける
+    const savedAt = saveSeat(id, token)
+    other.socket.disconnect()
+    await eventually(() => expect(rival.room!.seats[color].connected).toBe(false))
+    await advanceSlowly(3)
+    await reconnected()
+    await sees(turn)
+    await eventually(() => expect(rival.room!.seats[color].connected).toBe(true))
+    // 閉じたのでなく切れていただけなら、戻ったときに席を取り返せるよう、記録は別の画面のまま
+    expect(seatRecords()).toEqual([expect.objectContaining({ token, savedAt })])
+
+    // 次に切れたときは、サーバーが気づいていなくても、自分の席に戻る
+    silence({ both: true })
+    cut()
+    await sees('再接続しています...')
+    await advanceSlowly(3)
+    await reconnected()
+    await sees(turn)
+  })
+
+  test('切れている間に、前に開いていた画面が自動で席に戻っていても、つなぎ直せば、最後に席に入ったこの画面に戻る', async () => {
+    const { id, rival } = await startAsBlack()
+    const [{ token }] = seatRecords()
+    cut()
+    await sees('再接続しています...')
+    const other = new Player()
+    await other.join(id, token) // 自動で戻った画面は、席の記録を書き直さない
+    await advanceSlowly(3)
+    await reconnected()
+    await sees('あなたの番です')
+    await eventually(() => expect(other.socket.connected).toBe(false))
+    expect(rival.room!.seats.black.connected).toBe(true)
+  })
+
+  test('切れている間に、同じブラウザの別の画面が席に戻っていたら、対局を抜けても、その席の記録は消えない', async () => {
+    const { id, rival } = await startAsBlack()
+    const [{ token }] = seatRecords()
+    cut()
+    await sees('再接続しています...')
+    await new Player().join(id, token)
+    vi.setSystemTime(Date.now() + 1_000) // 席の記録は、残した時刻で見分ける
+    saveSeat(id, token)
+    await press('メニュー')
+    await answer('抜ける')
+    await advanceSlowly(25)
+    expect(seatRecords()).toEqual([expect.objectContaining({ roomId: id, token })])
+    expect(rival.state!.winner).toBeNull()
   })
 
   test('端末が眠っていて接続がもう切れているときは、退室が届いたことにしない', async () => {

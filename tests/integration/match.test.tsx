@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { useGameStore } from '../../src/store/gameStore'
-import { saveSeat } from '../../src/utils/seatStorage'
+import { holdSeat, saveSeat } from '../../src/utils/seatStorage'
 import { button, cellAt, hasButton, lookAt, movableCells, openApp, press, showGame, tap } from '../support/app'
 import {
   Player, advance, advanceSlowly, appSocket, cut, eventually, seatRecords, sees, silence, startAsBlack, startAsWaiting, startAsWhite,
@@ -298,6 +298,16 @@ describe('自分が離れる', () => {
     await eventually(() => expect(rival.state).toMatchObject({ winner: 'white', endReason: 'left' }))
   })
 
+  test('同じブラウザの別の画面が、席の記録を書き直しただけで閉じていても、抜ければ「対戦に戻る」は残らない', async () => {
+    const { id, rival } = await startAsBlack()
+    saveSeat(id, seatRecords()[0].token)
+    await press('メニュー')
+    await answer('抜ける')
+    await eventually(() => expect(rival.state).toMatchObject({ winner: 'white', endReason: 'left' }))
+    await eventually(() => expect(seatRecords()).toEqual([]))
+    expect(hasButton('対戦に戻る')).toBe(false)
+  })
+
   test('決着後のメニューは確認なしで戻り、相手に退室と伝わる', async () => {
     const { rival } = await startAsBlack()
     await rival.act('resign')
@@ -441,6 +451,81 @@ describe('対戦に戻る', () => {
     await sees('同じ対戦を別の画面で開いたため、この画面の接続を終わりました')
     expect(other.socket.connected).toBe(true)
     expect(seatRecords()).toEqual([expect.objectContaining({ roomId: id, token })])
+    // 譲った画面は、観戦の人数（20人まで）にも入らない
+    await eventually(() => expect(appSocket().connected).toBe(true))
+    const watchers = await Promise.all(Array.from({ length: 20 }, () => new Player().join(id)))
+    expect(watchers.map(res => res.color)).toEqual(Array(20).fill('spectator'))
+  })
+
+  test('途中から端末に書き込めなくなっても、切れるたびに同じ席に戻る', async () => {
+    const { rival } = await startAsBlack()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    for (let i = 0; i < 2; i++) {
+      silence({ both: true }) // サーバーは、切れたことにまだ気づいていない
+      cut()
+      await sees('再接続しています...')
+      await vanishes('再接続しています...')
+      expect(alertText()).toBeNull()
+    }
+    expect(myRole()).toBe('黒')
+    await eventually(() => expect(rival.room!.seats.black.connected).toBe(true))
+  })
+
+  test.each([
+    ['入ろうとした', holdSeat], ['入った', saveSeat],
+  ])('切れている間に、同じブラウザの別の画面が、別の合言葉で%s記録を書いていても、自分の席に戻る', async (_how, write) => {
+    const { id, rival } = await startAsWhite()
+    const [{ token }] = seatRecords()
+    cut()
+    await sees('再接続しています...')
+    write(id, 'b'.repeat(32))
+    await eventually(() => expect(rival.room!.seats.white.connected).toBe(false))
+    await eventually(() => expect(rival.room!.seats.white.connected).toBe(true))
+    await sees('相手の番です')
+    expect(myRole()).toBe('白')
+    expect(seatRecords()).toEqual([expect.objectContaining({ roomId: id, token })])
+  })
+
+  // 電波が弱くてつながらないとき、招待リンクをもう一度開いて参加することがある
+  describe('参加を押して、つながるのを待つ間に、同じブラウザの別の画面が席に着いた', () => {
+    const token = 'b'.repeat(32)
+    const joinAfterOther = async () => {
+      await startServer()
+      const host = new Player()
+      const { roomId: id } = await host.create()
+      openApp(`/?room=${id}`)
+      const socket = appSocket()
+      let connect: (() => void) | undefined
+      socket.io.once('open', () => { connect = silence({ socket }) }) // 通信路は開いたが、つながったという返事は、まだ届いていない
+      await press('ルームに参加')
+      await eventually(() => expect(connect).toBeDefined())
+      const other = new Player()
+      await other.join(id, token)
+      saveSeat(id, token)
+      return { id, host, other, connect: () => act(async () => { connect!() }) }
+    }
+
+    test('同じ席に入り、席の記録は残る', async () => {
+      const { id, other, connect } = await joinAfterOther()
+      await connect()
+      await sees('相手の番です')
+      expect(myRole()).toBe('白')
+      expect(seatRecords()).toEqual([expect.objectContaining({ roomId: id, token })])
+      await eventually(() => expect(other.socket.connected).toBe(false))
+    })
+
+    test('返事を待つ間に「戻る」を押しても、席は残り、負けにならない', async () => {
+      const { host, other, connect } = await joinAfterOther()
+      appSocket().once('connect', () => { silence() })
+      await connect()
+      await eventually(() => expect(other.socket.connected).toBe(false))
+      await press('戻る')
+      await eventually(() => expect(host.room!.seats.white).toEqual({ connected: false, left: false }))
+      expect(host.state!.winner).toBeNull()
+      expect(seatRecords()).toEqual([expect.objectContaining({ token, isHeld: false })]) // 入れた部屋の記録のまま
+      await press('対戦に戻る')
+      await sees('相手の番です')
+    })
   })
 })
 
