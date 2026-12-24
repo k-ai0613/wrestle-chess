@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core'
 import { expect, test, vi } from 'vitest'
 import { clearEntryLink, findRoomId, inviteUrl, readEntryLink } from '../../src/utils/entryLink'
+import { getTranslations } from '../../src/utils/i18n'
 
 const open = (url: string) => window.history.replaceState(null, '', url)
 
@@ -47,6 +48,8 @@ test('招待リンクを開くと、その部屋のIDが読める', () => {
 test.each([
   ['大文字と小文字が混ざったリンク', 'https://example.com/?room=aBc234'],
   ['ほかの指定が先に付いたリンク', 'https://example.com/?page=about&room=ABC234'],
+  ['対局の画面の見出し', `${getTranslations('ja').room}: ABC234`],
+  ['英語の対局の画面の見出し', `${getTranslations('en').room}: ABC234`],
 ])('%sを貼っても、IDを取り出す', (_name, text) => {
   expect(findRoomId(text)).toBe('ABC234')
 })

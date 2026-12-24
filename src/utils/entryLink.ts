@@ -14,10 +14,10 @@ export function readEntryLink(): { page: InfoPage | null; roomId: string | null 
   };
 }
 
-// 打った文字か、貼られた招待（リンクと、共有した文）から、部屋のIDを取り出す
+// 打った文字か、貼られた文（招待のリンク、共有した文、対局の画面の見出し）から、部屋のIDを取り出す
 export function findRoomId(text: string): string {
   const typed = text.normalize('NFKC'); // 全角の文字も受け取る
-  const invited = /(?:[?&]room=|ID:\s*)([A-Z0-9]+)/i.exec(typed);
+  const invited = /(?:[?&]room=|(?:ID|Room):\s*)([A-Z0-9]+)/i.exec(typed);
   return sanitizeRoomId(invited ? invited[1] : typed);
 }
 
