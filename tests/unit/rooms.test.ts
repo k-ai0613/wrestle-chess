@@ -139,6 +139,23 @@ test('決着した後、別々の時刻に切れた2人の席は、切れた順�
   expect(rooms.size).toBe(0)
 })
 
+test('部屋の数が上限に達したら、決着した部屋のうち、最後の人がいなくなったのが古いほうを閉じる', () => {
+  const few = new RoomManager({ ...LIMITS, maxRooms: 2 })
+  const [, second] = ['a', 'b'].map(name => {
+    const { res } = few.create(`${name}-host`, 'wrestle', 'net-1')
+    const roomId = res.success ? res.roomId : ''
+    few.join(`${name}-guest`, roomId, null, 'net-2')
+    few.resign(`${name}-host`)
+    return roomId
+  })
+  // 先に人が離れ始めるのは部屋 a（1人目は退室して、席も空く）。先に誰もいなくなるのは部屋 b
+  for (const [socket, keepsSeat] of [['a-host', false], ['b-host', true], ['b-guest', true], ['a-guest', true]] as const) {
+    few.leave(socket, keepsSeat)
+    pass(100)
+  }
+  expect(few.create('next', 'wrestle', 'net-1').evicted).toEqual([{ roomId: second, board: false, seats: [], closed: true }])
+})
+
 test('部屋の数が上限に達したら、決着した部屋を、席に残る人が最後に離れたのが古い順に閉じる', () => {
   const few = new RoomManager({ ...LIMITS, maxRooms: 3 })
   const [a, b, c] = ['a', 'b', 'c'].map(name => {

@@ -51,17 +51,22 @@ describe('サーバーにつながらない', () => {
     return opened
   }
 
-  test('休止していたサーバーが起きるまで待ち、起きたら部屋ができる', async () => {
+  // あきらめる壊れ方のうち、回数でやめるものは少しずつ進めたとき、時間切れでやめるものは一度に進めたときに見える
+  test.each([
+    ['少しずつ', () => advanceSlowly(30)],
+    ['一度に', () => advance(30_000)],
+  ])('休止していたサーバーが起きるまで待ち、起きたら部屋ができる（時計を%s進める）', async (_how, passHalfMinute) => {
     let isAsleep = true
-    await startProxy(client => {
+    const opened = await startProxy(client => {
       if (isAsleep) client.destroy()
       return isAsleep
     })
     openApp()
     await press('オンライン対戦')
     await press('ルームを作成')
-    await advanceSlowly(30)
+    await passHalfMinute()
     expect(hasButton('作成中...')).toBe(true)
+    expect(opened.length).toBeLessThan(20) // 断られるたびに間が延びる（長くて5秒）。1回に WebSocket と HTTP の2本なので、多くて18本
     isAsleep = false
     // 断られてから次につなぎに行くまでの待ちは、長くても5秒。0.5秒ずつ、6秒まで進める
     for (let i = 0; i < 12 && !screen.queryByTestId('room-id'); i++) await advance(500)
@@ -580,12 +585,19 @@ describe('席に戻る返事が来ない・読めない', () => {
 
   test('つながってもすぐ切れる回線では、間を空けてつなぎ直し、サーバーに続けざまにつながない', async () => {
     await startAsBlack()
-    const onConnect = vi.fn(cut)
+    let cutAt = Date.now()
+    const waits: number[] = []
+    appSocket().io.on('reconnect_attempt', () => { waits.push(Date.now() - cutAt) })
+    const onConnect = vi.fn(() => {
+      cutAt = Date.now()
+      cut()
+    })
     appSocket().on('connect', onConnect)
     cut()
     await advanceSlowly(10)
     expect(onConnect.mock.calls.length).toBeGreaterThan(3)
     expect(onConnect.mock.calls.length).toBeLessThan(15) // 間は1秒の前後（0.5〜1.5秒）
+    expect(Math.min(...waits)).toBeGreaterThanOrEqual(500)
   })
 
   test('返事の形が違えばロビーに戻って知らせる。席は残っていて、メニューから戻れる', async () => {
@@ -993,7 +1005,7 @@ describe('退室が届いたか分からない', () => {
       await sees('あなたの番です')
       cut()
       await sees('再接続しています...')
-      const other = new Player()
+      const other = new Player().answering()
       await other.join(id, token)
       return { id, token, other }
     }
@@ -1024,7 +1036,7 @@ describe('退室が届いたか分からない', () => {
       const [{ roomId: id, token }] = seatRecords()
       cut()
       await sees('再接続しています...')
-      const other = new Player()
+      const other = new Player().answering()
       await other.join(id, token)
       vi.setSystemTime(Date.now() + 1_000)
       saveSeat(id, token)

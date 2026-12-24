@@ -27,7 +27,6 @@ async function serve(options: Partial<Options> = {}) {
   const open = (extraHeaders: Record<string, string> = {}, auth: Record<string, unknown> = {}): Client => {
     const client: Client = io(url, { forceNew: true, reconnection: false, transports: ['websocket'], ackTimeout: 1500, extraHeaders, auth });
     cleanups.push(() => void client.disconnect());
-    client.on('areYouThere', reply => reply());
     return client;
   };
   const connect = async (extraHeaders?: Record<string, string>, auth?: Record<string, unknown>) => {
@@ -52,6 +51,8 @@ async function serve(options: Partial<Options> = {}) {
 const create = async (c: Client) => (await c.emitWithAck('createRoom', 'wrestle')) as Entered;
 const join = async (c: Client, id: string, token: string | null = null) =>
   (await c.emitWithAck('joinRoom', id, token)) as Entered;
+// 「まだいるか」と聞かれたら、本物の画面と同じく返事をする。ふだんは返事をしないので、聞かれないはずの場面で聞かれると、待たされて気づく
+const answering = (c: Client) => c.on('areYouThere', reply => reply());
 const comeBack = async (c: Client, room: Entered) => (await c.emitWithAck('returnToSeat', room.roomId, room.token!)) as Entered;
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const LATE = Symbol('late');
@@ -264,6 +265,7 @@ test('同じ席を別の画面で開くと、古い画面の接続は切れる',
 test('自動で戻るときは、ほかの画面がいる席を取らない。断られた人が退室しても、席は空かない', async () => {
   const { connect, startGame } = await serve();
   const { black, white, room } = await startGame();
+  answering(black);
   const late = await connect();
   assert.deepEqual(await comeBack(late, room), { success: false, error: 'SEAT_TAKEN' });
   assert.deepEqual(await late.emitWithAck('leaveRoom'), { success: false });
@@ -281,7 +283,7 @@ test('自動で戻るときは、ほかの画面がいる席を取らない。�
 
 test('自動で戻るとき、席に残っているのが同じ画面の前の接続なら、席に戻り、前の接続は切れる', async () => {
   const { connect } = await serve();
-  const before = await connect({}, { tab: 'a' });
+  const before = answering(await connect({}, { tab: 'a' }));
   const room = await create(before);
   for (const auth of [{ tab: 'b' }, {}]) {
     assert.deepEqual(await comeBack(await connect({}, auth), room), { success: false, error: 'SEAT_TAKEN' });
@@ -293,8 +295,7 @@ test('自動で戻るとき、席に残っているのが同じ画面の前の�
 
 test('自動で戻るとき、席に残っている別の画面が返事をしなければ、もういないとみて席に戻る', async () => {
   const { connect, startGame } = await serve({ askMs: 200 });
-  const { black, room } = await startGame();
-  black.off('areYouThere'); // 電波が切れて、サーバーがまだ気づいていない
+  const { black, room } = await startGame(); // 黒は返事をしない。電波が切れて、サーバーがまだ気づいていないのと同じ
   const reason = within(new Promise<string>(resolve => black.once('disconnect', resolve)));
   const back = await connect();
   assert.equal((await comeBack(back, room)).color, 'black');
@@ -308,7 +309,6 @@ test('自動で戻るとき、席に残っている別の画面が返事をし�
 test('別の画面の返事を待つ間に、ほかの画面が席に着けば譲り、戻ろうとした人が切れれば何も変わらない', async () => {
   const { connect, startGame } = await serve({ askMs: 200 });
   const { black, room } = await startGame();
-  black.off('areYouThere');
   const asked = () => within(new Promise<void>(resolve => black.once('areYouThere', () => resolve())));
   const gone = await connect();
   gone.emit('returnToSeat', room.roomId, room.token!, () => {});
@@ -327,8 +327,7 @@ test('別の画面の返事を待つ間に、ほかの画面が席に着けば�
 
 test('別の画面の返事を待つ間に退室しても、席に戻れるかが決まってから扱われ、席は残らない', async () => {
   const { connect, startGame } = await serve({ askMs: 200 });
-  const { black, white, room } = await startGame();
-  black.off('areYouThere');
+  const { white, room } = await startGame();
   const back = await connect();
   const result = nextState(white);
   const [entered, left] = await Promise.all([comeBack(back, room), back.emitWithAck('leaveRoom')]);
@@ -586,19 +585,22 @@ test('同じ接続元の人が入室を送り続けても、対局と、席に�
   assert.deepEqual(await white.emitWithAck('resign'), { success: true });
 });
 
-test('操作の回数は、つなぎ直しても戻らない', async () => {
-  const { connect } = await serve();
-  let answers = 0;
-  for (let i = 0; i < 11; i++) {
-    const client = await connect();
-    // 切断されると、返事の無かった分にはエラーが渡る。サーバーの返事だけを数える
-    for (let n = 0; n < 59; n++) client.timeout(10_000).emit('joinRoom', 'AAAAAA', null, (err) => { if (!err) answers++; });
-    await client.timeout(10_000).emitWithAck('leaveRoom'); // 返事は送った順に来るので、ここまでの返事は、もう届いている
-    client.disconnect();
-    await wait(50); // この人たちの接続が、サーバーに1つも無くなってから、次をつなぐ
-  }
-  assert.equal(answers, 600);
-});
+// 前の接続が残っているうちに次をつなぐときと、1つも無くなってからつなぐとき。回数を消してしまう壊れ方は、片方にしか出ないことがある
+for (const [when, pause] of [['切れてすぐに', 0], ['間を空けて', 50]] as const) {
+  test(`操作の回数は、${when}つなぎ直しても戻らない`, async () => {
+    const { connect } = await serve();
+    let answers = 0;
+    for (let i = 0; i < 11; i++) {
+      const client = await connect();
+      // 切断されると、返事の無かった分にはエラーが渡る。サーバーの返事だけを数える
+      for (let n = 0; n < 59; n++) client.timeout(10_000).emit('joinRoom', 'AAAAAA', null, (err) => { if (!err) answers++; });
+      await client.timeout(10_000).emitWithAck('leaveRoom'); // 返事は送った順に来るので、ここまでの返事は、もう届いている
+      client.disconnect();
+      if (pause) await wait(pause);
+    }
+    assert.equal(answers, 600);
+  });
+}
 
 test('操作の回数は、区切りごとに戻る', async () => {
   const { connect } = await serve({ rateWindowMs: 1000 });
@@ -622,8 +624,7 @@ test('1つの回線の操作は、10秒に600回までは切らない', async ()
 
 test('別の画面の返事を待つ間に送った退室も、操作の回数に数える', async () => {
   const { connect, startGame } = await serve();
-  const { black, room } = await startGame();
-  black.off('areYouThere');
+  const { room } = await startGame();
   const client = await connect();
   client.emit('returnToSeat', room.roomId, room.token!, () => {});
   for (let i = 0; i < 600; i++) client.emit('leaveRoom', () => {});

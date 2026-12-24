@@ -119,11 +119,16 @@ export class Player {
     this.socket = library.io(url, { forceNew: true, transports: ['websocket'] })
     onTestFinished(() => { this.socket.disconnect() })
     this.socket.on('gameState', state => { this.state = state })
-    this.socket.on('areYouThere', reply => reply())
     this.socket.on('rematchOffered', () => { this.isRematchOffered = true })
     this.socket.on('playerStatus', ({ color, connected, left }) => {
       if (this.room) this.room.seats[color] = { connected, left }
     })
+  }
+
+  // 「まだいるか」と聞かれたら、本物の画面と同じく返事をする。ふだんは返事をしないので、聞かれないはずの場面で聞かれると、待たされて気づく
+  answering() {
+    this.socket.on('areYouThere', reply => reply())
+    return this
   }
 
   async create(mode: GameMode = 'wrestle') {

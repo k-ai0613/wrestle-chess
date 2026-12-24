@@ -257,7 +257,8 @@ describe('ローカル対戦', () => {
 })
 
 describe('画面を替えるボタンを続けて押したとき', () => {
-  const clickAt = (name: string, clientX: number, detail = 1) => fireEvent.click(button(name), { detail, clientX, clientY: 200 })
+  const clickAt = (name: string | RegExp, clientX: number, clientY = 200, detail = 1) =>
+    fireEvent.click(button(name), { detail, clientX, clientY })
   const isStarted = () => screen.queryByText('vs CPU (ふつう)') !== null
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -279,9 +280,22 @@ describe('画面を替えるボタンを続けて押したとき', () => {
     expect(isStarted()).toBe(true)
   })
 
-  test.each([['別の場所を押せば', 340, 1], ['場所の無いクリック（キーボードなど）なら', 300, 0]])('%s、すぐに始まる', (_how, x, detail) => {
-    clickAt('ふつう', x, detail)
+  test.each([
+    ['横に離れた場所を押せば', 340, 200, 1],
+    ['縦に離れた場所を押せば', 300, 240, 1],
+    ['場所の無いクリック（キーボードなど）なら', 300, 200, 0],
+  ])('%s、すぐに始まる', (_how, x, y, detail) => {
+    clickAt('ふつう', x, y, detail)
     expect(isStarted()).toBe(true)
+  })
+
+  test.each(['オンライン対戦', 'ローカル対戦'])('「%s」で替わった画面では、同じ場所をすぐに押しても効く', name => {
+    vi.advanceTimersByTime(500)
+    clickAt('戻る', 300)
+    vi.advanceTimersByTime(500)
+    clickAt(name, 300)
+    clickAt(/^(戻る|メニュー)$/, 300)
+    expect(hasButton('CPU対戦')).toBe(true)
   })
 
   test('難易度の「戻る」を続けて押しても、メニューの同じ場所のボタンは開かない', () => {

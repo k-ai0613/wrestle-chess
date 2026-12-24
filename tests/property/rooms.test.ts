@@ -251,7 +251,7 @@ class World {
     const wasStarted = this.manager.getState(roomId) !== null
     const isGuestSeatOpen = !wasStarted && !this.isSeated(roomId, 'white')
     const { res, change, replaced } = this.watch(
-      () => this.manager.join(this.socketOf(person), roomId, token, person.client, () => key !== 'back'), r => [r.change])
+      () => this.manager.join(this.socketOf(person), roomId, token, person.client, key === 'back' ? () => false : undefined), r => [r.change])
 
     const room = this.rooms.get(roomId)
     if (!room) {

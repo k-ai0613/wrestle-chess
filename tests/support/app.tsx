@@ -21,10 +21,13 @@ export function openApp(url = '/', browserLanguage = 'ja-JP') {
 // 時計を止めたテストでも動くように、操作の間の待ちを入れない
 export const user = userEvent.setup({ delay: null })
 export const button = (name: string | RegExp) => screen.getByRole('button', { name })
-// ボタンごとに違う場所を押す。同じ場所をすぐに押すと、画面は「続けて押した」とみなすことがある
+// メニューと難易度の画面では、直前と同じ場所をすぐに押すと「続けて押した」とみなされるので、押すたびに場所を変える。
+// ほかの画面では、替わった直後に同じ場所を押しても効くはずなので、直前と同じ場所を押す（user は、場所を言わなければ動かない）
 let pressX = 0
 export const press = (name: string | RegExp) =>
-  user.pointer({ keys: '[MouseLeft]', target: button(name), coords: { clientX: (pressX += 100), clientY: 0 } })
+  screen.queryByText(/^(ローカル対戦|Local Play|難易度を選択|Select Difficulty)$/)
+    ? user.pointer({ keys: '[MouseLeft]', target: button(name), coords: { clientX: (pressX += 100), clientY: 0 } })
+    : user.click(button(name))
 export const hasButton = (name: string | RegExp) => screen.queryByRole('button', { name }) !== null
 
 export const cellAt = (q: number, r: number) =>

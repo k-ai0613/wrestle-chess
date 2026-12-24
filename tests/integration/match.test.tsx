@@ -446,7 +446,7 @@ describe('対戦に戻る', () => {
     const [{ token }] = seatRecords()
     cut()
     await sees('再接続しています...')
-    const other = new Player()
+    const other = new Player().answering()
     await other.join(id, token)
     saveSeat(id, token) // 別の画面も、席の記録を書き直す
     await sees('同じ対戦を別の画面で開いたため、この画面の接続を終わりました')
