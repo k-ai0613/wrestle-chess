@@ -595,6 +595,7 @@ test('操作の回数は、つなぎ直しても戻らない', async () => {
     for (let n = 0; n < 59; n++) client.timeout(10_000).emit('joinRoom', 'AAAAAA', null, (err) => { if (!err) answers++; });
     await client.timeout(10_000).emitWithAck('leaveRoom'); // 返事は送った順に来るので、ここまでの返事は、もう届いている
     client.disconnect();
+    await wait(50); // この人たちの接続が、サーバーに1つも無くなってから、次をつなぐ
   }
   assert.equal(answers, 600);
 });

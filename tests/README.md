@@ -13,7 +13,7 @@
 | サーバー | 対戦サーバーを、通信する側から見た動き | `server/tests/` | `npm test --prefix server` |
 | E2E | 本番と同じビルドを、本物のブラウザで | `tests/e2e/` | `npm run test:e2e` |
 
-ファイル名は `*.test.ts` か `*.test.tsx`（E2E は `*.spec.ts`）にします。ブラウザに似せた環境で動くのは、結合と `*.test.tsx` と `*.dom.test.ts` です。
+ファイル名は `*.test.ts` か `*.test.tsx`（E2E は `*.spec.ts`）にします。ブラウザに似せた環境で動くのは、結合と `*.test.tsx` と `*.dom.test.ts` です。スマホの大きさで流れる E2E は `layout.spec.ts` だけです。
 
 `npm run test:all` は、このすべてと、型・lint・ビルドを流します。`.github/workflows/test.yml` は、同じものを GitHub で並列に流す設定です。
 
@@ -21,11 +21,13 @@
 
 ```bash
 npm test -- tests/unit/gameRules.test.ts         # ファイルで選ぶ
-npm test -- -t 引き分け                           # 名前で選ぶ
+node scripts/test.mjs -t 引き分け                 # 名前で選ぶ（PowerShell の npm は、-t や -u を渡さない）
 npx playwright test online --project=chromium    # ファイルとブラウザで選ぶ
 ```
 
-`npm test` は5分で自分から止まります。ルールのコードを直していて無限ループになると、`npx vitest` は止まらず、どのテストかも出ません。
+`npm test` と `npm run test:coverage` は5分で自分から止まります。ルールのコードを直していて無限ループになると、`npx vitest` は止まらず、どのテストかも出ません。
+
+何も流していないのに成功と表示されることが無いかは、`tests/unit/testRunner.test.ts` が見ます。
 
 E2E は 4317 と 4318 のポートを使います。同じPCで2つ同時に流すときは、片方の `E2E_PORT` を変えます。
 
@@ -34,13 +36,13 @@ E2E は 4317 と 4318 のポートを使います。同じPCで2つ同時に流�
 - `fc.assert` には必ず `await` を付ける。忘れると、失敗しても成功と表示される（lint でも見つかる）。
 - プロパティテストが落ちたら、表示された反例を、単体テストか `examples` に固定してから直す。次に流したときは、別の入力になる。
 - `referenceRules.ts` は、本番のコードを写さず、決まりの文章から書く。写すと、同じ間違いに気づけない。
-- `golden.txt` は、ルールか初期配置を意図して変えたときだけ作り直す（`npm test -- golden -u`）。記録した手を指せなくなった対局は、CPU どうしで決着まで指し継いで埋まる。差分を見てからコミットする。
+- `golden.txt` は、ルールか初期配置を意図して変えたときだけ作り直す（`node scripts/test.mjs golden -u`）。記録した手を指せなくなった対局は、CPU どうしで決着まで指し継いで埋まる。コマの動かし方を変えたときは、先に CPU の `generateMoves` も同じ決まりに直す。差分を見てからコミットする。
 - 画面は、役割と文言（`getByRole`）で探す。盤のマスは `tests/support/app.tsx` と `tests/e2e/fixtures.ts` の補助で指定する。
 - 結合テストは `tests/support/online.ts` を使う。サーバーを立てる・相手を動かす・電波を切る・返事を落とす・止めておいた通信を1度にまとめて届ける、がそろっている。続けて届いた通信は、本物のブラウザと同じく1通ずつ画面に渡る（Node の既定のままだと、ブラウザでだけ起きる不具合が隠れる）。時計を止める `stopClock` は、画面を開く前に呼ぶ。
 - 期限と残り時間は、時計を止めて確かめる。本物の時計で短い期限（数百ミリ秒）と競争させると、遅いPCや GitHub で落ちる。待つときは `eventually` と `sees` を使う（`vi.waitFor` は、待つ間に止めた時計を進めてしまう）。
 - 「後から何も起きない」ことは、`advanceSlowly` で1秒ずつ進めて確かめる。一度に進めると、起きるはずのことも通信が間に合わずに起きず、壊れていても通る。
 - 足したテストは、確かめたいコードを1か所壊して流し、落ちることを見てから元に戻す。
-- テストを飛ばしたまま残さない（`test.skip('名前', …)` は lint で落ちる）。環境によって飛ばすときは、理由を書く。
+- テストを飛ばしたまま残さない（`test.skip('名前', …)` や `{ skip: true }` は lint で落ちる）。環境によって飛ばすときは、条件と理由を書く。
 - E2E の失敗を再試行で通さない。`test-results/` に残る記録を `npx playwright show-trace` で開くと、途中の画面と通信が見られる。
 
 ## 何をどのテストが確かめているか

@@ -69,7 +69,7 @@ const fail = (error: Failure['error']): Failure => ({ success: false, error });
 // 部屋を数えるときの持ち主。部屋を作った人が退室した後は、残った人に移る
 const ownerOf = (room: Room): string | undefined => (room.seats[HOST] ?? room.seats[GUEST])?.client;
 
-// 上限に達したときに閉じてよい部屋を、席の人が離れたのが古い順に（退室した人と観戦の人は、戻る席が無いので数えない）
+// 上限に達したときに閉じてよい部屋を、席に残る人が最後に離れた時刻の古い順に（退室した人と観戦の人は、戻る席が無いので数えない）
 function closableRooms(rooms: Room[]): Room[] {
   const emptySince = (room: Room) => Math.max(...COLORS.map(c => room.seats[c]?.leftAt ?? 0));
   return rooms

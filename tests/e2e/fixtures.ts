@@ -18,7 +18,11 @@ async function watch(context: BrowserContext): Promise<string[]> {
   await context.addInitScript(local => {
     window.WebSocket = new Proxy(WebSocket, {
       construct: (Target, [url, protocols]) => {
-        if (new URL(url).hostname !== local) throw new Error(`外への接続: ${url}`)
+        if (new URL(url).hostname !== local) {
+          const error = new Error(`外への接続: ${url}`)
+          reportError(error) // 作る側が例外を受け止めても、weberror に残す
+          throw error
+        }
         return new Target(url, protocols)
       },
     })

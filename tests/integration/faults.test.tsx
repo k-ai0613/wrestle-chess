@@ -60,7 +60,7 @@ describe('サーバーにつながらない', () => {
     openApp()
     await press('オンライン対戦')
     await press('ルームを作成')
-    await advance(30_000)
+    await advanceSlowly(30)
     expect(hasButton('作成中...')).toBe(true)
     isAsleep = false
     // 断られてから次につなぎに行くまでの待ちは、長くても5秒。0.5秒ずつ、6秒まで進める
@@ -585,7 +585,7 @@ describe('席に戻る返事が来ない・読めない', () => {
     cut()
     await advanceSlowly(10)
     expect(onConnect.mock.calls.length).toBeGreaterThan(3)
-    expect(onConnect.mock.calls.length).toBeLessThan(25) // 間は1秒の前後（0.5〜1.5秒）
+    expect(onConnect.mock.calls.length).toBeLessThan(15) // 間は1秒の前後（0.5〜1.5秒）
   })
 
   test('返事の形が違えばロビーに戻って知らせる。席は残っていて、メニューから戻れる', async () => {

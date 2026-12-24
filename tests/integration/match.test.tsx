@@ -99,6 +99,7 @@ describe('決着', () => {
     await sees('白の勝利！')
     expect(shows('黒が投了しました')).toBe(true)
     expect(hasButton('投了')).toBe(false)
+    expect(hasButton('リセット')).toBe(false)
     await inSync(rival)
   })
 
@@ -546,6 +547,7 @@ describe('観戦', () => {
   test('両者の手と結果が映り、自分は動かせない。席の記録も残さない', async () => {
     const { black, white } = await watch()
     expect(hasButton('投了')).toBe(false)
+    expect(hasButton('リセット')).toBe(false)
     await tap(2, -2)
     expect(movableCells()).toEqual([])
     await black.move(at(2, -2), at(2, -1))

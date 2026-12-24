@@ -22,7 +22,7 @@ jobs:
           - name: 型・lint・ビルド
             run: npm run lint && npm run typecheck:test && npm run check --prefix server && npm run build
           - name: 単体・結合・プロパティ・差分
-            run: npm run test:coverage
+            run: npx vitest run --coverage # npm run test:coverage は scripts/test.mjs を通るので、それが壊れたことに気づけない
           - name: サーバー
             run: npm test --prefix server
           - name: E2E（Chromium とスマホの大きさ）

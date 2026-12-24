@@ -28,12 +28,13 @@ const timer = setTimeout(() => {
   killAll() // 止まった検査は、途中までの出力を表示して FAIL になる
   setTimeout(() => process.exit(1), 5_000)
 }, LIMIT_MS)
-process.on('SIGINT', () => { killAll(); process.exit(130) })
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { killAll(); process.exit(1) })
 
-// 同じ組のものは同時に流す。server と E2E は時間に敏感なので、ほかと並べない
+// 同じ組のものは同時に流す。server と E2E は時間に敏感なので、ほかと並べない。
+// Vitest は scripts/test.mjs を通さない。それが壊れて、いつも成功で終わるようになっても、ここで気づけるように
 const groups = [
   ['npm run lint', 'npm run typecheck:test', 'npm run check --prefix server', 'npm run build'],
-  ['npm run test:coverage'],
+  ['npx vitest run --coverage'],
   ['npm test --prefix server'],
   ['npm run test:e2e'],
 ]

@@ -33,8 +33,14 @@ export default defineConfig([
     files: ['tests/**/*.{ts,tsx}', 'server/tests/**/*.ts'],
     rules: {
       'no-restricted-syntax': ['error', {
-        selector: 'CallExpression[callee.property.name=/^(skip|todo|fixme)$/][arguments.0.type=/Literal$/], MemberExpression[object.property.name="skip"]',
-        message: 'テストを飛ばしたまま残さない。環境によって飛ばすときは、test.skip(条件, 理由) か { skip: 理由 } にする',
+        selector: [
+          'CallExpression[callee.property.name=/^(skip|todo|fixme)$/]:matches([arguments.length=0], [arguments.0.type=/Literal$/], [arguments.1.type=/Function/])',
+          'CallExpression[callee.object.name=/^(test|it|describe)$/][callee.property.name=/^(fail|fails)$/]:matches([arguments.length=0], [arguments.0.type=/Literal$/])',
+          'CallExpression[callee.property.name=/^(skipIf|runIf)$/][arguments.0.type="Literal"]',
+          'MemberExpression[object.property.name="skip"]',
+          'Property[key.name=/^(skip|todo|fails)$/][value.type=/Literal$/]',
+        ].join(', '),
+        message: 'テストを飛ばしたまま残さない。環境によって飛ばすときは、test.skip(条件, 理由) か { skip: 条件 && 理由 } にする',
       }],
     },
   },

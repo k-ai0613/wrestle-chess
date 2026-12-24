@@ -10,5 +10,6 @@ setTimeout(() => {
   console.log(`${LIMIT_MS / 60_000}分を超えたので止めます`)
   killTree(child)
 }, LIMIT_MS)
-process.on('SIGINT', () => killTree(child))
+// Linux と Mac では別の組（detached）で動かしているので、止める合図はこちらから渡す
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => killTree(child))
 child.on('close', code => process.exit(code ?? 1))
