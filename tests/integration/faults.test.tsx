@@ -389,6 +389,13 @@ describe('対局中の返事が来ない', () => {
   })
 
   test.each([
+    ['相手が先に投了していて、指した手が', async (rival: Player) => {
+      await tap(2, -2)
+      const deliver = silence()
+      await rival.act('resign')
+      await tap(2, -1)
+      return deliver
+    }, '黒の勝利！'],
     ['相手が先に投了していて、自分の投了が', async (rival: Player) => {
       const deliver = silence()
       await rival.act('resign')
@@ -428,6 +435,35 @@ describe('対局中の返事が来ない', () => {
     expect(alertText()).toBeNull()
     await rival.act('resetGame')
     await sees('相手の番です')
+  })
+
+  test.each([
+    ['黒', startAsBlack], ['白', startAsWhite],
+  ])('%sで遊んでいて、再戦の申し込みの返事が無い間に、相手が退室していたら、押し直すようには知らせない', async (color, start) => {
+    const { rival } = await start()
+    await rival.act('resign')
+    await sees(`${color}の勝利！`)
+    silence()
+    await rival.act('leaveRoom')
+    await press('もう一度')
+    await advance(5_000)
+    await reconnected()
+    await sees('相手は退室しました')
+    expect(hasButton('もう一度')).toBe(false)
+    expect(alertText()).toBeNull()
+  })
+
+  test('端末が眠っている間に相手が退室していたら、起きた直後に「もう一度」を押しても、押し直すようには知らせない', async () => {
+    const { rival } = await startAsBlack()
+    await rival.act('resign')
+    await sees('黒の勝利！')
+    silence({ both: true })
+    await rival.act('leaveRoom')
+    vi.setSystemTime(Date.now() + 60_000) // 時計だけが進み、切断にはまだ気づいていない
+    await press('もう一度')
+    await advanceSlowly(5)
+    await sees('相手は退室しました')
+    expect(alertText()).toBeNull()
   })
 
   test('相手が先に申し込んでいて、受ける返事が無く、届いてもいなければ、知らせて、もう一度押せる', async () => {

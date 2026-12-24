@@ -1,6 +1,7 @@
 import type { AddressInfo } from 'node:net'
 import timers from 'node:timers'
 import { act, screen } from '@testing-library/react'
+import { NodeWebSocket } from 'engine.io-client'
 import type { ManagerOptions, Socket, SocketOptions } from 'socket.io-client'
 import { expect, onTestFinished, vi } from 'vitest'
 import { createGameServer } from '../../server/src/app'
@@ -20,6 +21,13 @@ let library: ClientLibrary
 let url = '' // 画面の接続先
 let server = '' // 動いている対戦サーバー
 const appSockets: ClientSocket[] = []
+
+// 続けて届いた2通は、本物のブラウザと同じく、1通目の後始末（await の続き）まで済ませてから2通目を処理させる。
+// Node の既定では2通を続けて処理し、ブラウザで起きる不具合が隠れる
+const { createSocket } = NodeWebSocket.prototype
+NodeWebSocket.prototype.createSocket = function (uri, protocols, options) {
+  return createSocket.call(this, uri, protocols, { ...options, allowSynchronousEvents: false })
+}
 
 // 画面の接続先を、テストのサーバーに向ける。画面が作った接続は appSocket() で取り出せる
 export const tap = (real: ClientLibrary) => {

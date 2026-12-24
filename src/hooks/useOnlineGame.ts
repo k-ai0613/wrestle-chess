@@ -133,6 +133,13 @@ function watchStay(): () => boolean {
   return () => useOnlineStore.getState().roomId === roomId && currentSocket() === socket;
 }
 
+// 送った後に決着したか（相手の投了・時間切れなど）、だれかが退室していれば、その結果が画面に出ている。
+// 返事が無かったか断られたことは、もう知らせない
+function isSettledSince(winner: GameState['winner']): boolean {
+  const { seats } = useOnlineStore.getState();
+  return useGameStore.getState().winner !== winner || seats.black.left || seats.white.left;
+}
+
 // 盤面はサーバーの判定を待って更新する。返事が無いか断られたら、つなぎ直して最新の盤面に合わせる
 export async function submitMove(pieceId: string, to: HexCoord): Promise<void> {
   const { update } = useOnlineStore.getState();
@@ -140,8 +147,10 @@ export async function submitMove(pieceId: string, to: HexCoord): Promise<void> {
   update({ sending: true, failed: null });
   const ok = await sendMove(pieceId, to).then(res => res.success, () => false);
   if (!isHere()) return;
-  update({ sending: false, failed: ok ? null : 'move' });
-  if (!ok) reconnect();
+  update({ sending: false });
+  if (ok || isSettledSince(null)) return;
+  update({ failed: 'move' });
+  reconnect();
 }
 
 // 投了と、再戦の申し込み。返事が無いか断られたら、つなぎ直して最新の状態に合わせる
@@ -151,10 +160,7 @@ export async function submitAction(send: () => Promise<ActionResponse>): Promise
   const isHere = watchStay();
   update({ failed: null });
   const ok = await send().then(res => res.success, () => false);
-  if (ok || !isHere()) return;
-  // 先に決着したか、相手が退室していて断られたなら、その結果がもう画面に出ている
-  const { seats } = useOnlineStore.getState();
-  if (useGameStore.getState().winner !== winner || seats.black.left || seats.white.left) return;
+  if (ok || !isHere() || isSettledSince(winner)) return;
   update({ failed: 'action' });
   reconnect();
 }
@@ -191,9 +197,9 @@ export function useOnlineGame(
         if (res.success) {
           const { winner } = useGameStore.getState();
           enterRoom(res, onGameStart);
-          // 決着か再戦の開始、再戦の申し込みが届いていたと分かったら、返事が無かったことはもう知らせない
+          // 再戦の申し込みが届いていたと分かったときも、返事が無かったことはもう知らせない
           const isOffered = res.rematch.some(color => color === res.color);
-          if (isOffered || useGameStore.getState().winner !== winner) update({ failed: null });
+          if (isOffered || isSettledSince(winner)) update({ failed: null });
         } else if (res.error === 'INVALID_REQUEST') {
           loseRoom('unreadable');
           reconnect(); // 今の接続のままだと、ロビーでの次の操作が席の退室（負け）になる
