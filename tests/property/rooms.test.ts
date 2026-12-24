@@ -46,7 +46,7 @@ type Action =
 const by = { who: fc.nat(CLIENTS.length - 1), aim: fc.constantFrom(true, true, true, false) }
 const plain = (kind: 'resign' | 'rematch' | 'disconnect' | 'leave') => fc.record({ kind: fc.constant(kind), ...by })
 const action: fc.Arbitrary<Action> = fc.oneof(
-  { weight: 6, arbitrary: fc.record({ kind: fc.constant('create'), ...by, mode: fc.constantFrom<GameMode>('wrestle', 'lineup'), quiet: fc.constantFrom(0, 0, 149) }) },
+  { weight: 6, arbitrary: fc.record({ kind: fc.constant('create'), ...by, mode: fc.constantFrom<GameMode>('wrestle', 'lineup'), quiet: fc.constantFrom(0, 149) }) },
   { weight: 12, arbitrary: fc.record({ kind: fc.constant('join'), ...by, room: fc.nat(), key: fc.constantFrom<Key>('saved', 'saved', 'none', 'made', 'made', 'wrong', 'watch') }) },
   { weight: 4, arbitrary: fc.record({ kind: fc.constant('move'), ...by, pick: fc.nat(), isLegal: fc.boolean() }) },
   { weight: 5, arbitrary: plain('resign') },

@@ -28,4 +28,14 @@ export default defineConfig([
     },
     rules: { '@typescript-eslint/no-floating-promises': 'error' },
   },
+  {
+    // 飛ばしたテストは、結果の表示だけでは気づけない
+    files: ['tests/**/*.{ts,tsx}', 'server/tests/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', {
+        selector: 'CallExpression[callee.property.name=/^(skip|todo|fixme)$/][arguments.0.type=/Literal$/], MemberExpression[object.property.name="skip"]',
+        message: 'テストを飛ばしたまま残さない。環境によって飛ばすときは、test.skip(条件, 理由) か { skip: 理由 } にする',
+      }],
+    },
+  },
 ])

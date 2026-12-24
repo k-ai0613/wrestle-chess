@@ -284,6 +284,12 @@ describe('CPU 対戦', () => {
     expect(game()).toMatchObject({ playMode: 'cpu', difficulty, currentTurn: 'black' })
   })
 
+  test('残りのコマの数は、黒が「あなた」、白が「CPU」として出る', async () => {
+    await start('かんたん')
+    showGame({ pieces: boardOf(row(0, 2, 3), [[4, 0]]) })
+    expect(['あなた', 'CPU'].map(name => screen.getByText(name).nextElementSibling!.textContent)).toEqual(['2', '1'])
+  })
+
   test('黒を指すと、CPU が 0.5 秒後に1手返す。考えている間は触れない', async () => {
     await start('かんたん')
     await tap(2, -2)
@@ -338,6 +344,20 @@ describe('CPU 対戦', () => {
     wait(1000)
     expect(game().pieces).toBe(pieces)
   })
+})
+
+test.each([
+  ['ローカル対戦', ['ローカル対戦'], false],
+  ['CPU 対戦', ['CPU対戦', 'ふつう'], true],
+])('%sの画面には、モードの切り替え・リセット・メニューだけがあり、オンライン用のものは出ない。決着しても同じ', async (_name, buttons, isCpu) => {
+  openApp()
+  for (const name of buttons) await press(name)
+  for (const winner of [null, 'black'] as const) {
+    showGame({ winner })
+    expect(screen.getAllByRole('button').map(b => b.textContent)).toEqual(['押し出し', '整列', 'リセット', 'メニュー'])
+    expect(screen.queryByText(/ルーム/)).toBeNull()
+    expect(screen.queryByText(/^vs /) !== null).toBe(isCpu)
+  }
 })
 
 describe('Android の戻るボタン', () => {

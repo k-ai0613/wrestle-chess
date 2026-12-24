@@ -11,13 +11,12 @@ const GAME_URL = `http://127.0.0.1:${GAME_PORT}`
 
 export default defineConfig({
   testDir: 'tests/e2e',
-  testMatch: '*.spec.ts',
   outputDir: `test-results/${WEB_PORT}`,
   fullyParallel: true,
   forbidOnly: true, // 1件だけ流すのは -g
   retries: 0, // 再試行で通すと、たまに起きる不具合を見逃す
   workers: process.env.CI ? 2 : 6,
-  timeout: 45_000,
+  timeout: 90_000, // 終わらないことに気づくための上限。このPCの約4倍かかる機械でも超えない
   globalTimeout: 9 * 60_000,
   reporter: [['list']],
   use: { baseURL: WEB_URL, locale: 'ja-JP', trace: 'retain-on-failure' },
@@ -37,7 +36,7 @@ export default defineConfig({
       timeout: 90_000,
     },
     {
-      command: 'npx --prefix server tsx tests/e2e/gameServer.ts',
+      command: 'npx --no --prefix server tsx tests/e2e/gameServer.ts',
       url: `${GAME_URL}/health`,
       env: { GAME_PORT: String(GAME_PORT) },
       reuseExistingServer: false,

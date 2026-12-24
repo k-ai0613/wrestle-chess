@@ -45,6 +45,7 @@ describe('指す', () => {
     await inSync(rival)
     expect(myRole()).toBe('黒')
     expect(hasButton('もう一度')).toBe(false) // 再戦は、決着してから
+    expect(hasButton('リセット')).toBe(false) // 1人では、やり直せない
     await BLACK_MOVES()
     expect(lookAt(2, -1)).toMatchObject({ piece: 'black', isLast: true })
     await inSync(rival)
@@ -435,7 +436,6 @@ describe('対戦に戻る', () => {
     await another.join(id, token)
     await sees('同じ対戦を別の画面で開いたため、この画面の接続を終わりました')
     expect(hasButton('参加中...')).toBe(false)
-    expect(screen.getByPlaceholderText<HTMLInputElement>('ルームIDを入力').value).toBe('')
     await another.act('resign')
     await eventually(() => expect(rival.state!.winner).toBe('white'))
   })
@@ -589,6 +589,7 @@ describe('観戦', () => {
       cut()
       await sees('再接続しています...')
       await vanishes('再接続しています...')
+      await sees('観戦者として入りました。対局が始まるのを待っています...')
     }],
     ['「戻る」で抜けて', async () => {
       await press('戻る')

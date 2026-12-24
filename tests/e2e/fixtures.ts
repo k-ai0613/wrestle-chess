@@ -14,9 +14,15 @@ const LOCAL = '127.0.0.1'
 async function watch(context: BrowserContext): Promise<string[]> {
   const problems: string[] = []
   context.on('weberror', e => problems.push(`例外: ${e.error().message}`))
-  context.on('page', page => page.on('websocket', ws => {
-    if (new URL(ws.url()).hostname !== LOCAL) problems.push(`外への接続: ${ws.url()}`)
-  }))
+  // WebSocket は、下の route では止まらない。routeWebSocket を使うと、本物でない WebSocket で対戦することになる
+  await context.addInitScript(local => {
+    window.WebSocket = new Proxy(WebSocket, {
+      construct: (Target, [url, protocols]) => {
+        if (new URL(url).hostname !== local) throw new Error(`外への接続: ${url}`)
+        return new Target(url, protocols)
+      },
+    })
+  }, LOCAL)
   await context.route(url => url.hostname !== LOCAL, route => {
     const { hostname } = new URL(route.request().url())
     if (hostname !== 'pagead2.googlesyndication.com') problems.push(`外への通信: ${hostname}`)

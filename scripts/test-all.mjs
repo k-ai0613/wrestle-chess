@@ -1,15 +1,10 @@
 // すべての検査をまとめて流す。時間の上限を超えたら、子プロセスごと止める
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { killTree } from './kill-tree.mjs'
 
 const LIMIT_MS = 9 * 60_000
 const running = new Set()
-
-function killAll() {
-  for (const child of running) {
-    if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)])
-    else try { process.kill(-child.pid, 'SIGKILL') } catch { /* 終わっている */ }
-  }
-}
+const killAll = () => running.forEach(killTree)
 
 const run = command => new Promise(resolve => {
   const startedAt = Date.now()

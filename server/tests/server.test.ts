@@ -13,7 +13,7 @@ const SEAT_GRACE_MS = 300;
 const server = createGameServer({ allowedOrigins: [], seatGraceMs: SEAT_GRACE_MS });
 const clients: Client[] = [];
 
-before(() => new Promise<void>(resolve => server.httpServer.listen(0, resolve)));
+before(() => new Promise<void>(resolve => server.httpServer.listen(0, '127.0.0.1', resolve)));
 after(async () => {
   clients.forEach(c => c.disconnect());
   await server.close();

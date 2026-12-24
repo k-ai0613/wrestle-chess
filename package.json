@@ -12,7 +12,7 @@
     "cap:ios": "npm run cap:sync && cap open ios",
     "lint": "eslint .",
     "typecheck:test": "tsc -p tsconfig.test.json",
-    "test": "vitest run",
+    "test": "node scripts/test.mjs",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "test:all": "node scripts/test-all.mjs",

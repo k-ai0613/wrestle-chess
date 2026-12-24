@@ -1,6 +1,6 @@
 import * as fc from 'fast-check'
 import { expect, test, vi } from 'vitest'
-import type { GameMode, GameState, Piece, PieceColor } from '../../src/types'
+import type { Difficulty, GameMode, GameState, Piece, PieceColor } from '../../src/types'
 import { EMPTY_BOARD, evaluate, generateMoves, getBestMove, hasFive, play, toIndex, type Board, type Side } from '../../src/utils/aiUtils'
 import { addCoords, coordToKey, hexDistance } from '../../src/utils/hexUtils'
 import { applyMove, createInitialGameState } from '../../src/utils/gameRules'
@@ -87,6 +87,22 @@ function naive(board: Board, side: Side, depth: number, mode: GameMode, quiet: n
   return scores.length > 0 ? Math.max(...scores) : 0
 }
 
+// 自分の番の盤で、それぞれの手を depth 手先まで総当たりで読んだ点。0 から引いて、-0 を作らない（toBe は 0 と区別する）
+const scoreMoves = (start: Board, depth: number, mode: GameMode, quiet: number) =>
+  generateMoves(start, 1).map(m => {
+    const next = play(start, m)
+    return { key: next.join(), score: 0 - naive(next, -1, depth - 1, mode, m.pushesOut ? 0 : quiet + 1) }
+  })
+
+// CPU が選んだ手を指した後の盤
+function choose(state: GameState, difficulty: Difficulty, quiet: number): string | null {
+  const me = state.currentTurn
+  const chosen = getBestMove(state.pieces, me, difficulty, state.gameMode, quiet)
+  if (!chosen) return null
+  const piece = state.pieces.find(p => p.id === chosen.pieceId)!
+  return toBoard(applyMove(state, piece.id, addCoords(piece.position, chosen.direction))!.pieces, me).join()
+}
+
 type Cell = [number, number]
 const isOnBoard = ([q, r]: Cell) => Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)) <= 4
 const step = ([q, r]: Cell, [dq, dr]: number[], n: number): Cell => [q + dq * n, r + dr * n]
@@ -146,27 +162,39 @@ test.each([
 ] as const)('%s の CPU は、%i手先までの総当たりと同じ値の手を選ぶ', async (difficulty, maxDepth, numRuns, positions) => {
   vi.spyOn(performance, 'now').mockReturnValue(0) // 時間切れにしない
   await fc.assert(fc.property(positions, quietMoves, (state, quiet) => {
-    const me = state.currentTurn
-    const start = toBoard(state.pieces, me)
-    const chosen = getBestMove(state.pieces, me, difficulty, state.gameMode, quiet)
-    const moves = generateMoves(start, 1)
-    if (!chosen) return expect(moves).toEqual([])
-    const piece = state.pieces.find(p => p.id === chosen.pieceId)!
-    const after = applyMove(state, piece.id, addCoords(piece.position, chosen.direction))!
-    const chosenBoard = toBoard(after.pieces, me).join()
+    const start = toBoard(state.pieces, state.currentTurn)
+    const chosen = choose(state, difficulty, quiet)
+    if (!chosen) return expect(generateMoves(start, 1)).toEqual([])
 
-    // 本番と同じく、勝ちが見つかった深さで読むのをやめる。点は 0 から引いて、-0 を作らない（toBe は 0 と区別する）
+    // 本番と同じく、勝ちが見つかった深さで読むのをやめる
     for (let depth = 1; depth <= maxDepth; depth++) {
-      const scored = moves.map(m => {
-        const next = play(start, m)
-        return { key: next.join(), score: 0 - naive(next, -1, depth - 1, state.gameMode, m.pushesOut ? 0 : quiet + 1) }
-      })
+      const scored = scoreMoves(start, depth, state.gameMode, quiet)
       const best = Math.max(...scored.map(s => s.score))
       if (best < WIN && depth < maxDepth) continue
-      expect(scored.find(s => s.key === chosenBoard)!.score).toBe(best)
+      expect(scored.find(s => s.key === chosen)!.score).toBe(best)
       return
     }
   }), { numRuns, examples: RARE })
+})
+
+test('押し出しでも、expert の CPU は4手先まで読む', () => {
+  vi.spyOn(performance, 'now').mockReturnValue(0) // 時間切れにしない
+  // 3手先までと4手先までで、いちばんよい手が違う局面
+  const state: GameState = {
+    ...createInitialGameState('wrestle', 'white'), blackPiecesOut: 5, whitePiecesOut: 5,
+    pieces: boardOf(
+      [[1, -1], [1, -2], [1, 1], [-1, -1], [-1, 4], [0, -3], [3, -1], [-2, -1], [2, -1]],
+      [[-1, -3], [-4, 1], [-2, 3], [0, 4], [0, -2], [-2, 0], [-4, 0], [4, -2], [0, -1]],
+    ),
+  }
+  const bestAt = (depth: number) => {
+    const scored = scoreMoves(toBoard(state.pieces, 'white'), depth, 'wrestle', 0)
+    const best = Math.max(...scored.map(s => s.score))
+    return scored.filter(s => s.score === best).map(s => s.key)
+  }
+  const chosen = choose(state, 'expert', 0)
+  expect(bestAt(4)).toContain(chosen)
+  expect(bestAt(3)).not.toContain(chosen)
 })
 
 test('枝刈りが効いていて、読む局面は総当たりの半分より少ない', () => {

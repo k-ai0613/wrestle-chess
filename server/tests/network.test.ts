@@ -1,6 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import { io, type Socket } from 'socket.io-client';
 import type { GameState, HexCoord } from '../../src/types';
 import type { ClientToServerEvents, RoomResponse, ServerToClientEvents } from '../../src/utils/onlineProtocol';
@@ -16,11 +17,11 @@ after(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
 });
 
-async function serve(options: Partial<Parameters<typeof createGameServer>[0]> = {}) {
+async function serve(options: Partial<Parameters<typeof createGameServer>[0]> = {}, host = '127.0.0.1') {
   const server = createGameServer({ allowedOrigins: [], ...options });
-  await new Promise<void>(resolve => server.httpServer.listen(0, resolve));
+  await new Promise<void>(resolve => server.httpServer.listen(0, host, resolve));
   cleanups.push(() => server.close());
-  const url = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
+  const url = `http://${host.includes(':') ? `[${host}]` : host}:${(server.httpServer.address() as AddressInfo).port}`;
 
   const connect = async (extraHeaders: Record<string, string> = {}) => {
     const client: Client = io(url, { forceNew: true, reconnection: false, transports: ['websocket'], ackTimeout: 1500, extraHeaders });
@@ -81,6 +82,13 @@ test('1つの接続元がつなぎすぎても、ほかの接続元の人はつ�
   await Promise.all(Array.from({ length: 200 }, () => from('203.0.113.1')));
   await assert.rejects(from('203.0.113.1'));
   assert.ok((await from('203.0.113.2')).connected);
+});
+
+const hasIpv6 = Object.values(networkInterfaces()).flat().some(i => i?.address === '::1');
+test('IPv6 で直接つないだ人も、接続元ごとに数える', { skip: !hasIpv6 && 'この環境では IPv6 を使えない' }, async () => {
+  const { connect } = await serve({ roomsPerClient: 1 }, '::1');
+  assert.equal((await create(await connect())).success, true);
+  assert.deepEqual(await create(await connect()), { success: false, error: 'TOO_MANY_ROOMS' });
 });
 
 test('操作を送り続けると、回線ごと切れる', async () => {
@@ -152,7 +160,7 @@ test('接続元のヘッダーが届いていなければ、1度だけログに�
 });
 
 test('サーバーの時計が途中で戻っても、時間切れは判定される', async t => {
-  const { startGame } = await serve({ firstTurnMs: 300 });
+  const { startGame } = await serve({ firstTurnMs: 700 });
   const { white } = await startGame();
   const now = Date.now;
   t.mock.method(Date, 'now', () => now() - 200);
@@ -166,8 +174,15 @@ test('どの操作にどんな形のものを送られても、サーバーは�
   white.on('gameState', () => { states++; });
   const junk = [undefined, null, 0, '', 'x', [], {}, { q: 1e9, r: NaN }, '__proto__'];
   type Raw = { emit: (event: string, ...args: unknown[]) => void };
+  const player = black as unknown as Raw; // 手番の人
   for (const event of ['move', 'resign', 'resetGame']) {
-    for (const a of junk) (black as unknown as Raw).emit(event, a);
+    for (const a of junk) player.emit(event, a);
+  }
+  const replies: unknown[] = [];
+  const reply = (_: unknown, res: unknown) => { replies.push(res); };
+  for (const a of junk) {
+    player.emit('move', a, OPENING[1], reply);
+    player.emit('move', OPENING[0], a, reply);
   }
   for (const event of ['createRoom', 'joinRoom', 'move', 'resign', 'resetGame', 'leaveRoom']) {
     const raw = (await connect()) as unknown as Raw; // 1つの回線の操作は60回までなので、分ける
@@ -181,4 +196,5 @@ test('どの操作にどんな形のものを送られても、サーバーは�
   assert.equal((await create(await connect())).success, true);
   assert.equal(states, 0);
   assert.deepEqual(await black.emitWithAck('move', ...OPENING), { success: true });
+  assert.deepEqual(replies, junk.flatMap(() => [{ success: false }, { success: false }]));
 });

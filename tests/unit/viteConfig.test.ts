@@ -6,15 +6,15 @@ import config from '../../vite.config'
 
 const ADSENSE = 'googlesyndication'
 
-// 実際にビルドして、できあがる index.html を調べる（ファイルには書き出さない）
-async function buildHtml(mode: 'native' | 'production'): Promise<string> {
+// 実際にビルドして、できあがるファイルの中身を調べる（ファイルには書き出さない）
+async function buildFile(mode: 'native' | 'production', extension: '.html' | '.css'): Promise<string> {
   const result = await build({ mode, logLevel: 'error', build: { write: false } }) as Rollup.RollupOutput
-  const html = result.output.find(file => file.fileName === 'index.html') as Rollup.OutputAsset
-  return String(html.source)
+  const file = result.output.find(({ fileName }) => fileName.endsWith(extension)) as Rollup.OutputAsset
+  return String(file.source)
 }
 
 test('アプリ用のビルドだけ、AdSense を除いて画面の端まで広げる', async () => {
-  const [native, web] = await Promise.all([buildHtml('native'), buildHtml('production')])
+  const [native, web] = await Promise.all([buildFile('native', '.html'), buildFile('production', '.html')])
 
   expect(native).not.toContain(ADSENSE)
   expect(native).not.toContain('Google AdSense -->')
@@ -24,6 +24,13 @@ test('アプリ用のビルドだけ、AdSense を除いて画面の端まで広
 
   expect(web).toContain(ADSENSE)
   expect(web).toContain('content="width=device-width, initial-scale=1.0"')
+})
+
+test('CSS には、src の外に書いた class は入らない', async () => {
+  const outside = 'mt-[1234px]' // フォルダ全体から拾う設定に戻ると、この行も拾われる
+  const css = await buildFile('production', '.css')
+  expect(css).toContain('.game-board')
+  expect(css).not.toContain(outside.match(/\d+px/)![0])
 })
 
 test('アプリ用のビルドは、アプリ用のモードで、Capacitor が読み込む場所に出す', () => {

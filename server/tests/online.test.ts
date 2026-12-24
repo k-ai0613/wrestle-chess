@@ -20,7 +20,7 @@ after(async () => {
 
 async function serve(options: Partial<Options> = {}) {
   const server = createGameServer({ allowedOrigins: [], ...options });
-  await new Promise<void>(resolve => server.httpServer.listen(0, resolve));
+  await new Promise<void>(resolve => server.httpServer.listen(0, '127.0.0.1', resolve));
   cleanups.push(() => server.close());
   const url = `http://127.0.0.1:${(server.httpServer.address() as AddressInfo).port}`;
 
@@ -80,7 +80,7 @@ test('部屋を作った人が離れている間に友達が入れて、戻っ�
 });
 
 test('部屋を作った人が戻らなければ部屋は閉じ、待っている友達に知らせる', async () => {
-  const { connect } = await serve({ seatGraceMs: 200 });
+  const { connect } = await serve({ seatGraceMs: 1000 });
   const host = await connect();
   const room = await create(host);
   host.disconnect();
@@ -144,12 +144,13 @@ test('最初の1手だけ待ち時間が長く、残り時間が届く', async (
 });
 
 test('切断中に決着しても、戻って結果を見られる', async () => {
-  const { connect, startGame } = await serve({ seatGraceMs: 400, firstTurnMs: 300 });
+  // 切れた時から数えると席を残す時間は過ぎていて、決着した時から数えると過ぎていない
+  const { connect, startGame } = await serve({ seatGraceMs: 1500, firstTurnMs: 800 });
   const { black, white, room } = await startGame();
   const result = nextState(white);
   black.disconnect();
   await result;
-  await wait(250);
+  await wait(900);
   const back = await join(await connect(), room.roomId, room.token);
   assert.equal(back.color, 'black');
   assert.equal(back.gameState?.winner, 'white');
@@ -390,7 +391,8 @@ test('同じ接続元からの操作と接続の数には、合計の上限が�
   let answers = 0;
   const clients = await Promise.all(Array.from({ length: 15 }, () => connect()));
   for (const client of clients) {
-    for (let i = 0; i < 60; i++) client.emit('joinRoom', 'AAAAAA', null, () => { answers++; });
+    // 返事が来なかった分にはエラーが渡る。サーバーの返事だけを数える
+    for (let i = 0; i < 60; i++) client.timeout(10_000).emit('joinRoom', 'AAAAAA', null, (err) => { if (!err) answers++; });
   }
   for (let i = 0; i < 50 && answers < 600; i++) await wait(100);
   await wait(300);
@@ -414,7 +416,7 @@ test('接続元が分からない人たちの操作の合計は、10倍まで受
   const clients = await Promise.all(Array.from({ length: 101 }, () => connect()));
   let answers = 0;
   for (const client of clients) {
-    for (let i = 0; i < 60; i++) client.emit('joinRoom', 'AAAAAA', null, () => { answers++; });
+    for (let i = 0; i < 60; i++) client.timeout(10_000).emit('joinRoom', 'AAAAAA', null, (err) => { if (!err) answers++; });
   }
   for (let i = 0; i < 50 && answers < 6000; i++) await wait(100);
   await wait(300);
@@ -507,19 +509,26 @@ test('同じ接続元の人が入室を送り続けても、対局と、席に�
   assert.deepEqual(await white.emitWithAck('resign'), { success: true });
 });
 
-test('操作の回数は区切りごとに戻り、つなぎ直しても戻らない', async () => {
-  const { connect } = await serve({ rateWindowMs: 2500 });
+test('操作の回数は、つなぎ直しても戻らない', async () => {
+  const { connect } = await serve();
   let answers = 0;
   for (let i = 0; i < 11; i++) {
     const client = await connect();
     // 切断されると、返事の無かった分にはエラーが渡る。サーバーの返事だけを数える
-    for (let n = 0; n < 60; n++) client.timeout(1500).emit('joinRoom', 'AAAAAA', null, (err) => { if (!err) answers++; });
-    for (let ms = 0; ms < 1000 && answers < Math.min(600, (i + 1) * 60); ms += 10) await wait(10);
+    for (let n = 0; n < 59; n++) client.timeout(10_000).emit('joinRoom', 'AAAAAA', null, (err) => { if (!err) answers++; });
+    await client.timeout(10_000).emitWithAck('leaveRoom'); // 返事は送った順に来るので、ここまでの返事は、もう届いている
     client.disconnect();
   }
   assert.equal(answers, 600);
-  await wait(2500);
-  assert.deepEqual(await join(await connect(), 'AAAAAA'), { success: false, error: 'ROOM_NOT_FOUND' });
+});
+
+test('操作の回数は、区切りごとに戻る', async () => {
+  const { connect } = await serve({ rateWindowMs: 1000 });
+  const clients = await Promise.all(Array.from({ length: 11 }, () => connect()));
+  for (const client of clients) for (let n = 0; n < 59; n++) client.emit('joinRoom', 'AAAAAA', null, () => {});
+  await Promise.all(clients.map(client => client.timeout(10_000).emitWithAck('leaveRoom')));
+  await wait(1000);
+  assert.deepEqual(await join(clients[10], 'AAAAAA'), { success: false, error: 'ROOM_NOT_FOUND' });
 });
 
 test('1つの回線の操作は、10秒に600回までは切らない', async () => {

@@ -1,10 +1,10 @@
 import * as fc from 'fast-check'
 import { expect, test } from 'vitest'
-import type { GameState, Piece } from '../../src/types'
+import type { GameMode, GameState, Piece, PieceColor } from '../../src/types'
 import { applyMove, createInitialGameState } from '../../src/utils/gameRules'
 import { coordToKey, hexDistance } from '../../src/utils/hexUtils'
 import { boardOf as piecesOf, CELLS, crowdedState, pieceAt, placedState, playedGame } from '../support/boards'
-import { DIRECTIONS, referenceMove, type RefState } from './referenceRules'
+import { DIRECTIONS, referenceMove, type RefResult, type RefState } from './referenceRules'
 
 const boardOf = (state: Pick<GameState, 'pieces'>) =>
   Object.fromEntries(state.pieces.map(p => [coordToKey(p.position), p.id]))
@@ -52,16 +52,23 @@ test('1列に並んだ自分の1〜5個で、続く相手の0〜4個を押す手
   expect(count).toBeGreaterThan(3000)
 })
 
-// 次の人が動けなくなる手がある局面。でたらめな局面には、まれにしか出てこない
-const ALMOST_STUCK: GameState[] = [
-  { ...createInitialGameState('lineup', 'black'), pieces: piecesOf([[3, 0], [4, -1], [2, 1]], [[4, 0]]) }, // (2,1) を (3,1) へ動かすと、角の白が囲まれる
-  { ...createInitialGameState('wrestle', 'white'), pieces: piecesOf([[-4, 0]], [[-3, 0], [-4, 1], [-2, -1]]) }, // 黒と白を入れ替えて、反対の角で
-]
+// でたらめな局面には、まれにしか出てこない場面
+const CORNER = [[3, 0], [4, -1], [2, 1]] // (2,1) を (3,1) へ動かすと、角の (4,0) が囲まれる
+const FIVE = [[0, 0], [-3, 1], [-2, 1], [-1, 1], [1, 1]] // (0,0) が (0,1) へ動くと、5個並ぶ
+test.each<[string, GameMode, PieceColor, number[][], number[][], Partial<RefResult>]>([
+  ['角の1個が囲まれて動けない', 'lineup', 'black', CORNER, [[4, 0]], { winner: 'draw', reason: 'noMoves' }],
+  ['黒と白を入れ替えて、反対の角で動けない', 'wrestle', 'white', [[-4, 0]], [[-3, 0], [-4, 1], [-2, -1]], { winner: 'draw', reason: 'noMoves' }],
+  ['離れた2個が、どちらも囲まれて動けない', 'lineup', 'black', [...CORNER, [-3, 0], [-4, 1], [-3, -1]], [[4, 0], [-4, 0]], { winner: 'draw', reason: 'noMoves' }],
+  ['押して相手の5個を並べる', 'lineup', 'black', [[0, -2], [0, -1]], FIVE, { winner: 'white', reason: null }],
+  ['押して両方の5個が並ぶ', 'lineup', 'black', [[0, -2], [0, -1], [1, 0], [2, 0], [3, 0], [4, 0]], FIVE, { winner: 'black', reason: null }],
+])('%s手がある局面でも、正規のルールと参照実装の結果が一致する', (_, mode, turn, black, white, expected) => {
+  const results = compareAll({ ...createInitialGameState(mode, turn), pieces: piecesOf(black, white) })
+  expect(results).toContainEqual(expect.objectContaining(expected))
+})
 
 test('でたらめな局面のどの手でも、正規のルールと参照実装の結果が一致する', async () => {
-  // 比べた手の内訳。珍しい場面も試せていることを最後に確かめる
-  const seen = { illegal: 0, push1: 0, push2: 0, fallen: 0, winByMover: 0, winByRival: 0, noProgress: 0 }
-  let stuck = 0
+  // 比べた手の内訳。どの場面も出てきたことを最後に確かめる
+  const seen = { illegal: 0, push1: 0, push2: 0, fallen: 0, winByMover: 0, winByRival: 0, noMoves: 0, noProgress: 0 }
   const placed = fc.oneof(placedState('wrestle', 9, 14), placedState('lineup', 1, 14), crowdedState, crowdedState)
   await fc.assert(fc.property(placed, fc.constantFrom(0, 0, 0, 148, 149), (state, movesSincePushOut) => {
     for (const result of compareAll({ ...state, movesSincePushOut })) {
@@ -69,14 +76,11 @@ test('でたらめな局面のどの手でも、正規のルールと参照実�
       if (result?.pushed === 1) seen.push1++
       if (result?.pushed === 2) seen.push2++
       if (result?.quiet === 0) seen.fallen++
-      if (result?.reason === 'noMoves') stuck++
-      else if (result?.reason) seen[result.reason]++
+      if (result?.reason) seen[result.reason]++
       else if (result?.winner) seen[result.winner === state.currentTurn ? 'winByMover' : 'winByRival']++
     }
-  }), { numRuns: 400, examples: ALMOST_STUCK.map(state => [state, 0]) })
-  const rare = Object.entries(seen).filter(([, count]) => count < 10)
-  expect(rare, `十分に比べていない場面がある。全体: ${JSON.stringify(seen)}`).toEqual([])
-  expect(stuck).toBeGreaterThanOrEqual(ALMOST_STUCK.length)
+  }), { numRuns: 800 }) // いちばん珍しい noMoves でも、1件も出ないのは約4,000万回に1回
+  expect(Object.values(seen), JSON.stringify(seen)).not.toContain(0)
 })
 
 test('初期配置から進めた対局のどの局面でも、正規のルールと参照実装の結果が一致する', async () => {

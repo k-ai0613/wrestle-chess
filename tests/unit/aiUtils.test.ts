@@ -40,6 +40,12 @@ describe('かんたん', () => {
     expect(isPushOut(move, PUSH_OUT)).toBe(false)
   })
 
+  test('整列でも、押し出せる手を有力な手とみなす', () => {
+    const pieces = boardOf([[4, 0]], row(0, 2, 3))
+    withRandom(0.51, 0)
+    expect(isPushOut(getBestMove(pieces, 'white', 'easy', 'lineup'), pieces)).toBe(true)
+  })
+
   test('整列では、5個並ぶ手を有力な手とみなす', () => {
     const pieces = boardOf([[4, -4]], [...row(0, -2, -1, 0, 1), [2, 1]])
     withRandom(0.51, 0)
@@ -66,6 +72,22 @@ test.each(SEARCHING)('%s: 次に相手が5個並べるなら、並べさせな�
   const pieces = boardOf([...row(0, -2, -1, 0, 1), [2, 1]], [[3, -1], [-4, 4]])
   const move = getBestMove(pieces, 'white', difficulty, 'lineup')
   expect(move).toEqual({ pieceId: 'white-0', direction: { q: -1, r: 1 } })
+})
+
+test.each(SEARCHING)('%s: 押して両方の5個が同時に並ぶ手は、自分の勝ちなので選ぶ', difficulty => {
+  // 白が (0,3)(0,2) から上へ押すと、(0,1) の黒が (0,0) へ動き、白も黒も5個並ぶ
+  const pieces = boardOf([...row(0, -2, -1, 1, 2), [0, 1]], [...row(1, -2, -1, 1, 2), [0, 2], [0, 3]])
+  expect(getBestMove(pieces, 'white', difficulty, 'lineup')).toEqual({ pieceId: 'white-5', direction: { q: 0, r: -1 } })
+})
+
+test.each(SEARCHING)('%s: どう指しても負けるときも、押して相手の5個を並べてしまう手は選ばない', difficulty => {
+  // 黒は次に (-1,1) を (-1,0) へ動かすと5個並ぶ。白はそれを防げないが、下から押し上げると、その場で並べてしまう
+  const pieces = boardOf([...row(0, 0, 1, 2, 3), [-1, 1]], [[-1, 2], [-1, 3]])
+  const random = vi.spyOn(Math, 'random')
+  for (let n = 0; n < 12; n++) { // 同じ点の手が並んでいたら、端から順に選ばせる
+    random.mockReturnValue(n / 12)
+    expect(getBestMove(pieces, 'white', difficulty, 'lineup')).not.toEqual({ pieceId: 'white-1', direction: { q: 0, r: -1 } })
+  }
 })
 
 describe('先を読む長さ', () => {

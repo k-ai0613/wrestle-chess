@@ -17,7 +17,7 @@ npx playwright install                          # ブラウザで動かすテス
 npm run test:all                                # すべてのテストと、型・lint・ビルド（約5分）
 ```
 
-テストの種類と、一部だけを流す方法は [tests/README.md](tests/README.md) にあります。push と PR のたびに、GitHub でも同じ検査が動きます。
+テストの種類と、一部だけを流す方法は [tests/README.md](tests/README.md) にあります。GitHub で push と PR のたびに同じ検査を流す設定は `.github/workflows/test.yml` です。
 
 ## 公開
 

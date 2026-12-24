@@ -63,6 +63,13 @@ describe('部屋のID', () => {
   })
 })
 
+test('サーバーが作る席の合言葉は、部屋のIDから分からない形で、席ごとに違う', () => {
+  const made = [rooms.create('other', 'wrestle', 'net-2').res, rooms.join('guest', id, null, 'net-3').res]
+  const tokens = made.map(res => (res.success ? res.token : null))
+  for (const token of tokens) expect(token).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  expect(tokens[0]).not.toBe(tokens[1])
+})
+
 test.each([undefined, 1, ['0'.repeat(32)], 'x'.repeat(32), '0'.repeat(31), `x${'0'.repeat(32)}`, `${'0'.repeat(32)}x`])(
   '決まった形でない合言葉では、サーバーが作った合言葉を渡す: %o', token => {
     const { res } = rooms.join('guest', id, token, 'net-2')
@@ -116,6 +123,23 @@ test('決着した後、別々の時刻に切れた2人の席は、切れた順�
   pass(1)
   expect(rooms.expire(id)).toMatchObject({ closed: true })
   expect(rooms.size).toBe(0)
+})
+
+test('部屋の数が上限に達したら、決着した部屋のうち、最後の人がいなくなったのが古いほうを閉じる', () => {
+  const few = new RoomManager({ ...LIMITS, maxRooms: 2 })
+  const [, second] = ['a', 'b'].map(name => {
+    const { res } = few.create(`${name}-host`, 'wrestle', 'net-1')
+    const roomId = res.success ? res.roomId : ''
+    few.join(`${name}-guest`, roomId, null, 'net-2')
+    few.resign(`${name}-host`)
+    return roomId
+  })
+  // 先に人が離れ始めるのは部屋 a（1人目は退室して、席も空く）。先に誰もいなくなるのは部屋 b
+  for (const [socket, keepsSeat] of [['a-host', false], ['b-host', true], ['b-guest', true], ['a-guest', true]] as const) {
+    few.leave(socket, keepsSeat)
+    pass(100)
+  }
+  expect(few.create('next', 'wrestle', 'net-1').evicted).toEqual([{ roomId: second, board: false, seats: [], closed: true }])
 })
 
 test('引き分けで終わった部屋は、時間が過ぎても結果が変わらず、再戦でき、両者が離れれば片付く', () => {

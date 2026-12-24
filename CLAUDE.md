@@ -19,7 +19,7 @@ npm ci --prefix server         # `server/` has its own dependencies (the tests n
 npm start --prefix server      # online server on http://localhost:3001
 
 npm run test:all      # Every check below, plus lint, types and build. About 5 min, stops itself after 9
-npm test              # Vitest: unit, integration, property and differential tests
+npm test              # Vitest: unit, integration, property and differential tests. Stops itself after 5 min
 npm test --prefix server       # Node's built-in runner: rules, CPU and the online server
 npm run test:e2e      # Playwright (once per machine: npx playwright install)
 ```
@@ -35,9 +35,11 @@ npm run test:e2e      # Playwright (once per machine: npx playwright install)
 | 画面・操作 | 部品の単体。主要な動線（対局の開始から決着まで・招待・復帰）なら E2E も |
 | 通信・部屋・席 | サーバーの結合（`server/tests/`）＋プロパティ（部屋の操作の順）＋画面と本物のサーバーの結合（`tests/integration/`）＋E2E |
 | 保存・入力の検証 | 単体＋プロパティ |
-| 不具合の修正 | 直す前に落ちる再現テスト（先に書く） |
+| 不具合の修正 | 直す前に落ちる再現テスト（先に書く）。種類は、上の行のうち、その不具合が見えるものだけでよい |
 | 文言・見た目だけ | 足さない。今あるテストを通す |
+| 依存・ビルドの設定・CI・`scripts/` | 足さない。今あるテストを通す（`vite.config.ts` は単体） |
 
+- 2つの行に当たる変更には、両方の行のテストを足す。
 - 置き場所、書くときの注意、何をどのテストが確かめているかの表は `tests/README.md`。テストを足したら、その表も直す。
 - カバレッジの下限（`vitest.config.ts`）を下げるときと、今あるテストの期待値を変えるときは、理由をコミットメッセージに書く。
 
@@ -69,8 +71,8 @@ Zustand stores (no providers needed):
 ### Game Modes & Win Conditions
 
 - `wrestle` — Push 6 opponent pieces off the board to win.
-- `lineup` — Align 5 pieces to win. Uses its own initial layout: the wrestle layout already contains 5 in a row.
-- Draw (both modes) — 150 moves in total without a push-out (`NO_PUSH_OUT_LIMIT`), or the next player has no legal move.
+- `lineup` — Align 5 pieces to win. A push that lines up 5 only for the opponent makes the opponent win; if both get 5, the mover wins. Uses its own initial layout: the wrestle layout already contains 5 in a row.
+- Draw (both modes) — 150 moves in total without a push-out (`NO_PUSH_OUT_LIMIT`), or the next player has no legal move (the reason shown when both apply).
 
 ### Play Modes
 

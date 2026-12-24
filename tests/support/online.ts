@@ -45,9 +45,9 @@ export const connectTo = (address: string) => { url = address }
 
 // サーバーは、テストごとに立てて、終わったら閉じる。戻り値はポート。
 // つなぎ先は localhost と書かない。IPv6 と IPv4 のどちらでつながるかが PC の混み具合で変わり、別の接続元に数えられたり、断られたりする
-export async function startServer(limits: Omit<Parameters<typeof createGameServer>[0], 'allowedOrigins'> = {}, port = 0) {
+export async function startServer(limits: Omit<Parameters<typeof createGameServer>[0], 'allowedOrigins'> = {}) {
   const { httpServer, close } = createGameServer({ allowedOrigins: [], ...limits })
-  await new Promise<void>(done => httpServer.listen(port, done))
+  await new Promise<void>(done => httpServer.listen(0, '127.0.0.1', done))
   const opened = (httpServer.address() as AddressInfo).port
   server = `http://127.0.0.1:${opened}`
   connectTo(server)

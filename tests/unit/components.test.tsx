@@ -224,6 +224,17 @@ describe('案内のページ', () => {
     ]) expect(container.textContent).toContain(text)
   })
 
+  test('お問い合わせのメールのリンクは、書いてあるアドレス宛てで、日本語と英語で同じ', () => {
+    const { rerender } = render(<Contact language="ja" onBack={() => {}} />)
+    const link = () => screen.getByRole('link')
+    const address = link().textContent
+    expect(address).toMatch(/^\S+@\S+$/)
+    expect(link().getAttribute('href')).toBe(`mailto:${address}`)
+    rerender(<Contact language="en" onBack={() => {}} />)
+    expect(link().textContent).toBe(address)
+    expect(link().getAttribute('href')).toBe(`mailto:${address}`)
+  })
+
   test('広告の枠が、遊び方とこのゲームについてに1つずつある', () => {
     for (const Page of [HowToPlay, About]) {
       const { container, unmount } = render(<Page language="ja" onBack={() => {}} />)

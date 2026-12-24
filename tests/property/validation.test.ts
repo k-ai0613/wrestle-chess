@@ -7,7 +7,7 @@ import { getTranslations } from '../../src/utils/i18n'
 import {
   isValidGameState, isValidHexCoord, isValidPiece, isValidRoomId, isValidRoomResponse, sanitizeRoomId,
 } from '../../src/utils/validation'
-import { nextStates, playedGame } from '../support/boards'
+import { crowdedState, nextStates, placedState, playedGame } from '../support/boards'
 
 const state = createInitialGameState()
 const seat = { connected: true, left: false }
@@ -31,13 +31,17 @@ test('どんな値を渡しても、検証は例外を出さずに答える', as
 test('受け付けた盤面は、送り直しても受け付けられ、続きを指せる', async () => {
   const number = fc.oneof(fc.integer({ min: -1, max: 15 }), fc.double({ min: -1, max: 15 }), fc.constantFrom(NaN, Infinity, 150))
   const numbers = fc.record({ blackPiecesOut: number, whitePiecesOut: number, movesSincePushOut: number }, { requiredKeys: [] })
-  const nearlyValid = fc.oneof(broken(state), numbers.map(change => ({ ...state, ...change })))
+  const placed = fc.oneof(placedState('wrestle', 0, 14), placedState('lineup', 0, 14), crowdedState)
+  const nearlyValid = fc.oneof(placed.chain(broken), fc.tuple(placed, numbers).map(([position, change]) => ({ ...position, ...change })))
+  let accepted = 0
   await fc.assert(fc.property(nearlyValid, value => {
     if (!isValidGameState(value)) return
+    accepted++
     expect(isValidGameState(JSON.parse(JSON.stringify(value)))).toBe(true)
     expect([value.blackPiecesOut, value.whitePiecesOut, value.movesSincePushOut].every(Number.isInteger)).toBe(true)
     expect(() => nextStates(value)).not.toThrow()
   }), { numRuns: 1000 })
+  expect(accepted).toBeGreaterThan(0)
 })
 
 test('コマを1個動かして盤の外か別のコマの上に置いた盤面は、必ず断る', async () => {

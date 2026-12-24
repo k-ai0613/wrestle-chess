@@ -33,20 +33,36 @@ afterEach(() => {
 })
 
 describe('サーバーにつながらない', () => {
-  test('休止していたサーバーが起きるまで待ち、起きたら部屋ができる', async () => {
-    const port = await new Promise<number>(done => {
-      const probe = createServer().listen(0, () => {
-        const { port: free } = probe.address() as AddressInfo
-        probe.close(() => done(free))
-      })
+  // 画面とサーバーの間に立つ。refuses は、つなぎに来た相手（何本目か）を通さないとき true を返す
+  const startProxy = async (refuses: (client: TcpSocket, count: number) => boolean) => {
+    const target = await startServer()
+    const opened: TcpSocket[] = []
+    const proxy = createServer(client => {
+      opened.push(client)
+      client.on('error', () => {})
+      if (refuses(client, opened.length)) return
+      const upstream = connect(target, '127.0.0.1').on('error', () => {})
+      client.on('close', () => upstream.destroy())
+      client.pipe(upstream).pipe(client)
     })
-    connectTo(`http://127.0.0.1:${port}`)
+    await new Promise<void>(done => proxy.listen(0, '127.0.0.1', done))
+    onTestFinished(() => { opened.forEach(socket => socket.destroy()); proxy.close() })
+    connectTo(`http://127.0.0.1:${(proxy.address() as AddressInfo).port}`)
+    return opened
+  }
+
+  test('休止していたサーバーが起きるまで待ち、起きたら部屋ができる', async () => {
+    let isAsleep = true
+    await startProxy(client => {
+      if (isAsleep) client.destroy()
+      return isAsleep
+    })
     openApp()
     await press('オンライン対戦')
     await press('ルームを作成')
     await advance(30_000)
     expect(hasButton('作成中...')).toBe(true)
-    await startServer({}, port)
+    isAsleep = false
     // 断られてから次につなぎに行くまでの待ちは、長くても5秒。0.5秒ずつ、6秒まで進める
     for (let i = 0; i < 12 && !screen.queryByTestId('room-id'); i++) await advance(500)
     await eventually(roomId)
@@ -85,22 +101,10 @@ describe('サーバーにつながらない', () => {
   })
 
   // 最初の何本かは、つながっても何も返さない（電波の切り替わりで、無言のまま止まった接続）
-  const startStuckServer = async (stuck: number) => {
-    const target = await startServer()
-    const opened: TcpSocket[] = []
-    const proxy = createServer(client => {
-      opened.push(client)
-      client.on('error', () => {})
-      if (opened.length <= stuck) return void client.resume()
-      const upstream = connect(target, '127.0.0.1').on('error', () => {})
-      client.on('close', () => upstream.destroy())
-      client.pipe(upstream).pipe(client)
-    })
-    await new Promise<void>(done => proxy.listen(0, done))
-    onTestFinished(() => { opened.forEach(socket => socket.destroy()); proxy.close() })
-    connectTo(`http://127.0.0.1:${(proxy.address() as AddressInfo).port}`)
-    return opened
-  }
+  const startStuckServer = (stuck: number) => startProxy((client, count) => {
+    if (count <= stuck) client.resume()
+    return count <= stuck
+  })
 
   test('最初の接続が無言で止まっても、つなぎ直して部屋ができる', async () => {
     const opened = await startStuckServer(1)
@@ -219,6 +223,17 @@ describe('部屋に入る返事が来ない・読めない', () => {
     await press('席に着いて対戦する')
     return { id, token }
   }
+
+  test('席に着けたか分からないまま「戻る」を押しても、席は残り、メニューから戻れる', async () => {
+    await takeSeat(silence)
+    silenceNextConnection()
+    await advance(10_000)
+    expect(alertText()).toBe(NOT_CONNECTED)
+    await press('戻る')
+    await advance(25_000)
+    await press('対戦に戻る')
+    await sees('部屋を作った人が戻るのを待っています...')
+  })
 
   test('席に着けたか分からないまま「戻る」を押しても、始まっていた対局は負けにならず、メニューから戻れる', async () => {
     const { id, token } = await takeSeat(silence)
@@ -561,6 +576,16 @@ describe('席に戻る返事が来ない・読めない', () => {
     await tap(2, -1)
     await sees('相手の番です')
     expect(rival.state!.winner).toBeNull()
+  })
+
+  test('つながってもすぐ切れる回線では、間を空けてつなぎ直し、サーバーに続けざまにつながない', async () => {
+    await startAsBlack()
+    const onConnect = vi.fn(cut)
+    appSocket().on('connect', onConnect)
+    cut()
+    await advanceSlowly(10)
+    expect(onConnect.mock.calls.length).toBeGreaterThan(3)
+    expect(onConnect.mock.calls.length).toBeLessThan(25) // 間は1秒の前後（0.5〜1.5秒）
   })
 
   test('返事の形が違えばロビーに戻って知らせる。席は残っていて、メニューから戻れる', async () => {

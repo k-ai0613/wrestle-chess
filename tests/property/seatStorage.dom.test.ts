@@ -95,6 +95,14 @@ test('壊れた記録だけを捨て、隣の正しい記録は使う', () => {
   }
 })
 
+test('端末の時計を戻しても、席の記録は12時間を超えて残らない', () => {
+  saveSeat('AAAAAA', 'token')
+  vi.setSystemTime(Date.now() - 12 * HOUR + 1)
+  expect(loadSeats()).toHaveLength(1)
+  vi.setSystemTime(Date.now() - 1)
+  expect(loadSeats()).toEqual([])
+})
+
 test('最後の1件を消すと、保存場所ごと消える', () => {
   saveSeat('AAAAAA', 'token')
   forgetSeat('AAAAAA')
