@@ -55,6 +55,14 @@ const join = async (c: Client, id: string, token: string | null = null) =>
 const answering = (c: Client) => c.on('areYouThere', reply => reply());
 const comeBack = async (c: Client, room: Entered) => (await c.emitWithAck('returnToSeat', room.roomId, room.token!)) as Entered;
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+// 画面を閉じたときと同じく、通信路だけを閉じる。disconnect() だと切断の知らせも送り、同時に届いた操作は捨てられる
+const closePage = (c: Client) => { c.io.engine.close(); };
+// 抜けて、席に戻れるかの答えが出る前に、画面を閉じる
+const leaveAndClose = (back: Client, { roomId, token }: Entered) => {
+  back.emit('returnToSeat', roomId, token!, () => {});
+  back.emit('leaveRoom', () => {});
+  closePage(back);
+};
 const LATE = Symbol('late');
 const within = <T>(promise: Promise<T>, ms = 1500) => Promise.race([promise, wait(ms).then(() => LATE)]) as Promise<T>;
 const nextState = (c: Client) => within(new Promise<GameState>(resolve => c.once('gameState', s => resolve(s))));
@@ -333,6 +341,61 @@ test('別の画面の返事を待つ間に退室しても、席に戻れるか�
   const [entered, left] = await Promise.all([comeBack(back, room), back.emitWithAck('leaveRoom')]);
   assert.deepEqual([entered.color, left], ['black', { success: true }]);
   assert.equal((await result).endReason, 'left');
+});
+
+test('別の画面の返事を待つ間に退室して、答えが出る前に切れても、退室として扱われ、席は残らない', async () => {
+  const { connect, startGame } = await serve({ askMs: 200 });
+  // 対局中。席に残っていた接続が切れたと、途中でサーバーが気づいても同じ
+  for (const isNoticed of [false, true]) {
+    const { black, white, room } = await startGame();
+    const result = nextState(white);
+    leaveAndClose(await connect(), room);
+    if (isNoticed) black.disconnect();
+    assert.equal((await result).endReason, 'left');
+  }
+  // 友達を待つ部屋
+  const before = await connect();
+  const room = await create(before);
+  const reason = within(new Promise<string>(resolve => before.once('disconnect', resolve)));
+  leaveAndClose(await connect(), room);
+  assert.equal(await reason, 'io server disconnect');
+  assert.deepEqual(await join(await connect(), room.roomId), { success: false, error: 'ROOM_NOT_FOUND' });
+});
+
+test('退室した接続が、別の対局の席に戻る途中で切れただけなら、席は残る', async () => {
+  const { connect, startGame } = await serve({ askMs: 200 });
+  const back = await connect();
+  const { room: left } = await startGame();
+  back.emit('returnToSeat', left.roomId, left.token!, () => {});
+  assert.deepEqual(await back.emitWithAck('leaveRoom'), { success: true });
+
+  const { black, room } = await startGame();
+  back.emit('returnToSeat', room.roomId, room.token!, () => {});
+  closePage(back);
+  await wait(400);
+  assert.deepEqual(await black.emitWithAck('move', ...OPENING), { success: true });
+});
+
+test('別の画面の返事を待つ間に退室して切れても、席に人がいるか、もう自分の席でなければ、何も変わらない', async () => {
+  const { connect, startGame } = await serve({ askMs: 500 });
+  const { black, room } = await startGame();
+  black.on('areYouThere', reply => setTimeout(reply, 100)); // 切れたことに、サーバーが気づいてから
+  leaveAndClose(await connect(), room);
+  await wait(300);
+  assert.deepEqual(await black.emitWithAck('move', ...OPENING), { success: true });
+
+  // 答えが出る前に、友達が別の画面で退室し、部屋を作った人が戻った。いない人との対局は始まらない
+  const host = await connect();
+  const waiting = await create(host);
+  host.disconnect();
+  await wait(50);
+  const friend = await connect();
+  leaveAndClose(await connect(), await join(friend, waiting.roomId));
+  await friend.emitWithAck('leaveRoom');
+  const back = await connect();
+  const started = within(new Promise(resolve => back.once('gameState', resolve)), 800);
+  assert.equal((await join(back, waiting.roomId, waiting.token)).gameState, null);
+  assert.equal(await started, LATE);
 });
 
 test('1つの接続元が同時に持てる部屋の数には上限がある', async () => {

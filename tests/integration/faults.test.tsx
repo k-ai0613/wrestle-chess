@@ -1031,7 +1031,7 @@ describe('退室が届いたか分からない', () => {
     ['決着後', finish, () => press('メニュー'), 'spectator'],
     ['ロビー', async () => { await startServer(); await createRoom() }, () => press('戻る'), 'ROOM_NOT_FOUND'],
   ] as const)('切れている間に別の画面が席に戻り、つなぎ直した直後の、返事が届く前に抜ける（%s）', (_stage, start, leave, afterLeaving) => {
-    const leaveOnReturn = async (how: 'いる' | '閉じた' | '電波の無い所で閉じた') => {
+    const leaveOnReturn = async (how: 'いる' | '閉じた' | '電波の無い所で閉じた', closesPage = false) => {
       await start()
       const [{ roomId: id, token }] = seatRecords()
       cut()
@@ -1047,7 +1047,8 @@ describe('退室が届いたか分からない', () => {
       await eventually(() => expect(appSocket().connected).toBe(true))
       await leave()
       await advance(100)
-      await act(async () => { deliver() })
+      if (closesPage) cut()
+      else await act(async () => { deliver() })
       await advance(100)
       return { id, token, other }
     }
@@ -1063,6 +1064,12 @@ describe('退室が届いたか分からない', () => {
       const { id, token } = await leaveOnReturn(how)
       await advanceSlowly(4)
       expect(seatRecords()).toEqual([])
+      expect(await new Player().join(id, token).then(res => res.color, (error: Error) => error.message)).toBe(afterLeaving)
+    })
+
+    test('もういなければ、抜けてすぐに画面を閉じても、席が空く', async () => {
+      const { id, token } = await leaveOnReturn('電波の無い所で閉じた', true)
+      await advanceSlowly(4)
       expect(await new Player().join(id, token).then(res => res.color, (error: Error) => error.message)).toBe(afterLeaving)
     })
   })
