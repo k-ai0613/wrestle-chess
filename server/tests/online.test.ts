@@ -799,19 +799,19 @@ test('1つの回線の操作は、10秒に600回までは切らない', async ()
   for (let i = 0; i < 600; i++) client.emit('leaveRoom', () => {});
   await wait(200);
   assert.equal(client.connected, true);
+  const reason = within(new Promise<string>(resolve => client.once('disconnect', resolve)));
   client.emit('leaveRoom', () => {});
-  await wait(200);
-  assert.equal(client.connected, false);
+  assert.equal(await reason, 'io server disconnect');
 });
 
 test('別の画面の返事を待つ間に送った退室も、操作の回数に数える', async () => {
   const { connect, startGame } = await serve();
   const { room } = await startGame();
   const client = await connect();
+  const reason = within(new Promise<string>(resolve => client.once('disconnect', resolve)));
   client.emit('returnToSeat', room.roomId, room.token!, () => {});
   for (let i = 0; i < 600; i++) client.emit('leaveRoom', () => {});
-  await wait(200);
-  assert.equal(client.connected, false);
+  assert.equal(await reason, 'io server disconnect');
 });
 
 test('既定では、1つの接続元は20部屋、分からない人たちは合わせて200部屋まで持てる', async () => {
