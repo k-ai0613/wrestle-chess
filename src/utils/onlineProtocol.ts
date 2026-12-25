@@ -38,9 +38,12 @@ export interface ClientToServerEvents {
   // 席にいる接続からは取る。ただし、同じ画面が後からつないだ接続からは取らずに SEAT_TAKEN を返す（この操作は、届くのが遅れた前の接続のもの）
   joinRoom: (roomId: string, token: string | null, callback: (res: RoomResponse) => void) => void;
   // 自動のつなぎ直しで席に戻る。joinRoom と違い、同じ席にほかの画面がいれば（areYouThere に返事をすれば）、取らずに SEAT_TAKEN を返す。
-  // 前の接続が残っているだけなら戻れるよう、どの画面かは、つなぐときの auth.tab で見分ける
+  // 前の接続が残っているだけなら戻れるよう、どの画面かは、つなぐときの auth.tab で見分ける。
+  // 返事を待つ間にもう一度送ると、席にほかの画面がいるうちは SEAT_TAKEN になる
   returnToSeat: (roomId: string, token: string, callback: (res: RoomResponse) => void) => void;
-  // 対局中なら負けになる。部屋にいなければ、何もせずに失敗を返す
+  // 対局中なら負けになる。部屋にいなければ、何もせずに失敗を返す。
+  // returnToSeat の返事を待つ間に届くと、席に戻れるかが決まってから退室する。戻る先の部屋が、届いたときに対局中でなく、
+  // 決まるまでの間に対局が始まっていたら、勝敗を付けずに部屋を閉じる
   leaveRoom: (callback?: (res: ActionResponse) => void) => void;
   move: (pieceId: string, to: HexCoord, callback: (res: ActionResponse) => void) => void;
   resign: (callback: (res: ActionResponse) => void) => void;

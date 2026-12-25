@@ -233,8 +233,9 @@ export class RoomManager {
     return { color, change: this.changed(room, { board }) };
   }
 
-  // 接続が切れた（席は残す）／自分から退室した（席を空け、対局中なら負け）
-  leave(socketId: string, keepSeat: boolean): Change | null {
+  // 接続が切れた（席は残す）／自分から退室した（席を空け、対局中なら負け）。
+  // isBeforeStart: 対局が始まる前に届いた退室。扱うまでの間に始まっていたら、勝敗を付けずに部屋を閉じる
+  leave(socketId: string, keepSeat: boolean, isBeforeStart = false): Change | null {
     const room = this.roomFor(socketId);
     this.roomOfSocket.delete(socketId);
     if (!room) return null;
@@ -249,6 +250,7 @@ export class RoomManager {
       return this.changed(room, { seats: [color] });
     }
     const board = isPlaying(room);
+    if (board && isBeforeStart) return this.close(room);
     if (board) this.settle(room, otherColor(color), 'left');
     room.seats[color] = null;
     return this.closeIfAbandoned(room) ?? this.changed(room, { board, seats: [color] });

@@ -302,6 +302,24 @@ describe('部屋に入る', () => {
     expect(alertText()).toBeNull() // 前の理由は持ち越さない
   })
 
+  test('部屋を作った人が抜けた直後に入って対局が始まっても、勝敗は付かず、部屋が閉じられたと出てロビーに戻る', async () => {
+    stopClock()
+    await startServer()
+    // 部屋を作った人は、もう1つの画面で抜けた。席に残った画面は無言で切れていて、サーバーはまだ気づいていない
+    const { roomId: id, token } = await new Player().create()
+    const back = new Player()
+    back.socket.emit('returnToSeat', id, token!, () => {})
+    back.socket.emit('leaveRoom', () => {})
+    await back.act('resign') // この返事が来れば、先に送った退室は届いている
+    openApp(`/?room=${id}`)
+    await press('ルームに参加')
+    await sees('相手の番です')
+    await advanceSlowly(4)
+    await sees(/^部屋は閉じられました/)
+    expect(hasButton('ルームを作成')).toBe(true)
+    expect(seatRecords()).toEqual([])
+  })
+
   test('席が埋まっていれば観戦で待ち、席が空くと「席に着いて対戦する」で座れる', async () => {
     const { id, token, guest } = await startAsWaiting()
     expect(hasButton('席に着いて対戦する')).toBe(false)

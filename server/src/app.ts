@@ -143,8 +143,8 @@ export function createGameServer({
     // （同じアドレスのほかの人に、対局を止められないように）
     const acceptsEntry = () => countUp(client) <= limitFor(client, CLIENT_RATE_LIMIT);
 
-    const leaveCurrentRoom = (keepSeat: boolean): boolean => {
-      const change = rooms.leave(socket.id, keepSeat);
+    const leaveCurrentRoom = (keepSeat: boolean, isBeforeStart = false): boolean => {
+      const change = rooms.leave(socket.id, keepSeat, isBeforeStart);
       if (!change) return false;
       void socket.leave(change.roomId);
       publish(change);
@@ -185,15 +185,18 @@ export function createGameServer({
     };
     socket.on('joinRoom', (roomId, token, callback) => join(roomId, token, callback));
 
-    let asking: (() => void)[] | null = null; // 席に戻れるかを聞いている間に届いた退室
+    // 席に戻れるかを聞いている部屋と、その間に届いた退室
+    let asking: { roomId: string; leaves: (() => void)[] } | null = null;
     socket.on('returnToSeat', (roomId, token, callback) => {
       const holder = io.sockets.sockets.get(rooms.holderOf(roomId, token) ?? '');
       if (!holder || ownArrival(holder.id)) return join(roomId, token, callback);
       if (!accepts(callback)) return;
-      const leaves = (asking ??= []);
+      if (asking) return callback({ success: false, error: 'SEAT_TAKEN' });
+      const leaves: (() => void)[] = [];
+      const question = (asking = { roomId, leaves });
       const decide = (isGone: boolean) => {
         holder.off('disconnect', onGone);
-        if (asking !== leaves) return;
+        if (asking !== question) return;
         asking = null;
         // 聞いている間に、この画面の前の接続が先に席に着いていることがある。その接続からは、席を取ってよい
         const mayReplace = (id: string) => (isGone && id === holder.id) || ownArrival(id) > 0;
@@ -243,14 +246,17 @@ export function createGameServer({
     });
 
     // 部屋にいる人の退室は、頻度の制限に関係なく受け付ける（席を残さないため）
-    const leaveRoom = (callback?: (res: ActionResponse) => void) => {
-      const success = leaveCurrentRoom(false);
+    const leaveRoom = (callback?: (res: ActionResponse) => void, isBeforeStart = false) => {
+      const success = leaveCurrentRoom(false, isBeforeStart);
       if ((accepts(callback) || success) && typeof callback === 'function') callback({ success });
     };
     socket.on('leaveRoom', (callback) => {
-      // 席に戻れるかを聞いている間なら、決まってから退室する。先に退室すると、後から戻った席が残る
-      if (!asking) leaveRoom(callback);
-      else if (accepts(callback)) asking.push(() => leaveRoom(callback));
+      if (!asking) return leaveRoom(callback);
+      if (!accepts(callback)) return;
+      // 席に戻れるかを聞いている間なら、決まってから退室する。先に退室すると、後から戻った席が残る。
+      // 戻る先の部屋が、届いたときに対局中でなければ、決まるまでの間に対局が始まっていても、勝敗を付けない
+      const isBeforeStart = rooms.turnLeftMs(asking.roomId) === null;
+      asking.leaves.push(() => leaveRoom(callback, isBeforeStart));
     });
     socket.on('disconnect', () => void leaveCurrentRoom(true));
   });
