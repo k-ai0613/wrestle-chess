@@ -333,6 +333,15 @@ test('自動で戻るとき、席に残っている別の画面が返事をし�
   assert.deepEqual(await back.emitWithAck('leaveRoom'), { success: true });
 });
 
+test('席に残っている別の画面の返事は、3秒待つ', async () => {
+  const { connect, startGame } = await serve();
+  const { room } = await startGame();
+  const back = await connect();
+  const since = performance.now();
+  const entered = await back.timeout(10_000).emitWithAck('returnToSeat', room.roomId, room.token!);
+  assert.deepEqual([(entered as Entered).color, performance.now() - since > 2_990], ['black', true]);
+});
+
 test('別の画面の返事を待つ間に、ほかの画面が席に着けば譲り、戻ろうとした人が切れれば何も変わらない', async () => {
   const { connect, startGame } = await serve({ askMs: 200 });
   const { black, room } = await startGame();
@@ -461,26 +470,27 @@ test('同じ画面の前の接続への操作が遅れて届いても、今の�
 
 // 前の退室が後から効くと、席に戻って指していた人が、また切れただけで負けになる
 test('別の画面の返事を待つ間の退室は、その後に席に戻った画面には効かない。その画面が切れても、席は残る', async () => {
-  const { connect, startGame } = await serve({ askMs: 500 });
-  const scene = async (close: (c: Client) => void, enter: typeof comeBack, isPlaying: boolean) => {
+  const { connect, startGame } = await serve(); // 答えが出るのは3秒後。混んだPCでも、それまでに席に戻れる
+  const scene = async (close: (c: Client) => void, tab: string, enter: typeof comeBack, isPlaying: boolean) => {
     const { roomId, token } = isPlaying ? (await startGame()).room : await create(await connect());
     const holder = await connect({}, { tab: 'a' });
     const room = await join(holder, roomId, token);
     const isAsked = asked(holder);
-    leaveAndClose(await connect(), room, close);
+    leaveAndClose(await connect({}, { tab: 'b' }), room, close);
     await isAsked;
 
-    const again = await connect({}, { tab: 'a' });
+    const again = await connect({}, { tab });
     assert.equal((await enter(again, room)).color, 'black');
     if (isPlaying) assert.deepEqual(await again.emitWithAck('move', ...OPENING), { success: true });
     closePage(again);
-    await wait(700);
+    await wait(3400);
     const { color, gameState } = await join(await connect(), roomId, token);
     assert.deepEqual([color, gameState?.winner], ['black', isPlaying ? null : undefined]);
   };
-  // 退室した画面は、閉じたか、開いたまま。戻るのは、本人が開き直した画面か、席にいた画面のつなぎ直し
-  await Promise.all([closePage, stayOpen].flatMap(close => [reopen, comeBack].flatMap(enter =>
-    [true, false].map(isPlaying => scene(close, enter, isPlaying)))));
+  // 退室した画面は、閉じたか、開いたまま。戻るのは、その画面か、開き直した画面か、席にいた画面のつなぎ直し
+  const returns = [['b', reopen], ['c', reopen], ['a', comeBack]] as const;
+  await Promise.all([closePage, stayOpen].flatMap(close => returns.flatMap(([tab, enter]) =>
+    [true, false].map(isPlaying => scene(close, tab, enter, isPlaying)))));
 });
 
 test('部屋を作った人が、別の画面の返事を待つ間に退室したら、その画面が切れた時点で部屋は閉じ、友達は入れない', async () => {
@@ -626,6 +636,19 @@ test('別の画面の返事を待つ間に退室して切れても、席に人�
     assert.equal(await started, LATE);
     assert.equal((await join(await connect(), waiting.roomId)).color, 'white'); // 部屋は残り、次の友達が入れる
   }
+});
+
+test('別の画面の返事を待つ間に自分の席が無くなっても、席に戻る操作と退室に返事をする', async () => {
+  const { connect, startGame } = await serve();
+  const { white, joined } = await startGame();
+  const back = await connect();
+  const isAsked = asked(white);
+  const replies = Promise.all([comeBack(back, joined), back.emitWithAck('leaveRoom')]);
+  await isAsked;
+  await white.emitWithAck('leaveRoom');
+  white.disconnect(); // 待たずに決まる
+  const [entered, left] = await replies;
+  assert.deepEqual([entered.color, left], ['spectator', { success: true }]);
 });
 
 test('1つの接続元が同時に持てる部屋の数には上限がある', async () => {
@@ -907,8 +930,10 @@ test('操作の回数は、区切りごとに戻る', async () => {
 test('1つの回線の操作は、10秒に600回までは切らない', async () => {
   const { connect } = await serve();
   const client = await connect();
-  for (let i = 0; i < 600; i++) client.emit('leaveRoom', () => {});
-  await wait(200);
+  await create(client);
+  for (let i = 0; i < 598; i++) client.emit('move', ...OPENING, () => {});
+  // 部屋にいる人の退室には、操作の回数を使い切っていても返事が来る。返事が来れば、600回目まで切られていない
+  assert.deepEqual(await client.timeout(10_000).emitWithAck('leaveRoom'), { success: true });
   assert.equal(client.connected, true);
   const reason = within(new Promise<string>(resolve => client.once('disconnect', resolve)));
   client.emit('leaveRoom', () => {});
