@@ -58,7 +58,7 @@ E2E は 4317 と 4318 のポートを使います。同じPCで2つ同時に流�
 | ローカルと CPU の対局画面 | 単 App・gameStore、E local・cpu | 単 App・gameStore（関係ないマス・無いコマ） | 単 App（残り20手・1手も指していないとき） | 単 gameStore（相手のコマ） | 単 components（HexBoard）・App（オンライン用のものは出ない）、E layout | E local（フォーカス） |
 | 部屋を作る・招待する・入る | 結 lobby、E online、サ server | 結 lobby（無い部屋・コピーできない・招待の文を貼る）、単 rooms、サ network（部屋にいるまま別の部屋へ） | サ online（部屋の数・観戦の人数）、プ validation（どのIDの招待でも） | サ online（空いた席・許可したサイト） | 結 lobby、E layout | プ rooms、サ online |
 | オンラインの対局・決着・再戦 | 結 match、E online | 結 faults（返事が来ない・読めない）、E network | 結 match（残り1分・最初の手は10分・150手で引き分け）、単 rooms（引き分けの後）、サ online、サ network（時計が戻る） | サ server（手番・観戦の人）、サ network（ほかの部屋の人には届かない）、E online | 単 components（TurnTimer）、E layout | プ rooms、サ online |
-| 切断・復帰・席の記録 | 結 match、E online（再読み込み） | 結 faults（無言で切れる）、単 rooms、サ online、結 match・faults、E network（同じブラウザの2つの画面・抜けてすぐに閉じる）、結 match（端末に書き込めない） | サ client（3件まで）、プ seatStorage（12時間）、単 App（6件まで出る） | サ server・online（合言葉が無ければ座れない） | 結 match・faults | プ rooms、サ client |
+| 切断・復帰・席の記録 | 結 match、E online（再読み込み） | 結 faults（無言で切れる）、単 rooms、サ online（前の退室は、後から席に戻った画面に効かない）、結 match・faults、E network（同じブラウザの2つの画面・抜けてすぐに閉じる）、結 match（端末に書き込めない） | サ client（3件まで）、プ seatStorage（12時間）、単 App（6件まで出る） | サ server・online（合言葉が無ければ座れない） | 結 match・faults | プ rooms、サ client |
 | 観戦 | 結 match、E online | 結 match（いっぱい・部屋が閉じる） | サ online（人数の上限） | サ server、E online（操作できない） | 結 match | サ online |
 | サーバーの起動・上限・接続元 | サ client（起動の設定）、サ network（稼働確認）、単・プ clientAddress | サ server・network（壊れた入力）、サ client（公開先に無い部品を読む）、単 rooms | サ online・network（接続の数・部屋の数・IPv6 の人）、結 faults（回数の区切り） | サ client・online・network（許可したサイトだけ） | 結 lobby（断った理由） | サ online |
 | 届いたデータの検証 | 単・プ validation | 単・プ validation、結 faults | 単 validation | ―（人を区別しない） | 結 faults（壊れた盤面を映さない） | 単 validation |

@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server as HttpServer } from 'node:http';
 import { Server, type Socket } from 'socket.io';
-import type { ActionResponse, ClientToServerEvents, RoomResponse, ServerToClientEvents } from '../../src/utils/onlineProtocol';
+import {
+  WATCH_ONLY, type ActionResponse, type ClientToServerEvents, type RoomResponse, type ServerToClientEvents,
+} from '../../src/utils/onlineProtocol';
 import { UNKNOWN_CLIENT, clientNetwork } from './clientAddress';
 import { RoomManager, type Change, type RoomLimits } from './rooms';
 
@@ -169,30 +171,38 @@ export function createGameServer({
     socket.on('joinRoom', (roomId, token, callback) => join(roomId, token, callback));
 
     const { tab } = socket.handshake.auth;
-    let asking: Promise<void> | null = null;
-    let isLeaving = false; // 聞いている間に、退室を受け取った
+    let asking: (() => void)[] | null = null; // 席に戻れるかを聞いている間に届いた退室
     socket.on('returnToSeat', (roomId, token, callback) => {
       const holder = io.sockets.sockets.get(rooms.holderOf(roomId, token) ?? '');
       const isSameTab = typeof tab === 'string' && holder?.handshake.auth.tab === tab;
       if (!holder || isSameTab) return join(roomId, token, callback);
       if (!accepts(callback)) return;
-      // 電波が切れた画面は、最長20秒、まだつながって見える。いるかどうかを聞いてから決める
-      isLeaving = false;
-      asking = new Promise(resolve => {
-        holder.timeout(askMs).emit('areYouThere', (error: Error | null) => {
-          asking = null;
-          const mayReplace = (id: string) => id === holder.id && error !== null;
+      const leaves = (asking ??= []);
+      const decide = (isGone: boolean) => {
+        holder.off('disconnect', onGone);
+        if (asking !== leaves) return;
+        asking = null;
+        const mayReplace = (id: string) => isGone && id === holder.id;
+        if (leaves.length === 0) {
           if (socket.connected) join(roomId, token, callback, mayReplace);
-          else if (isLeaving && httpServer.listening && rooms.holdsSeat(roomId, token)) {
-            // 退室を送った後に切れた。席に戻して、すぐ退室させる。何もしないと席が残り、相手が時間切れまで待つ。
-            // サーバーを閉じた後は、何もしない。部屋のタイマーを掛け直すと、プロセスが終わらない
-            const { replaced } = rooms.join(socket.id, roomId, token, client, mayReplace);
-            if (replaced) io.in(replaced).disconnectSockets(true);
-            leaveCurrentRoom(false);
-          }
-          resolve();
-        });
-      });
+          return;
+        }
+        // 席に戻して、間を空けずに退室させる（もう切れていても）。何もしないと席が残り、相手が時間切れまで待つ。
+        // 閉じかけている接続は、返事を送るとすぐ切断になるので、間を空けても席が残る。
+        // 自分の席がもう無ければ、空いた友達の席には座らせない。いない人との対局が始まってしまう
+        leaveCurrentRoom(false);
+        const seat = rooms.holdsSeat(roomId, token) ? token : WATCH_ONLY;
+        const { res, replaced } = rooms.join(socket.id, roomId, seat, client, mayReplace);
+        callback(res);
+        leaves.forEach(leave => leave());
+        if (replaced) io.in(replaced).disconnectSockets(true);
+      };
+      // 電波が切れた画面は、最長20秒、まだつながって見える。いるかどうかを聞いてから決める。
+      // その画面が切れるか、ほかの画面が席に戻ってその画面を切ったら、待たずに決める。
+      // 待ち続けると、後から席に着いた画面に、前の退室が効いてしまう
+      const onGone = () => decide(true);
+      holder.once('disconnect', onGone);
+      holder.timeout(askMs).emit('areYouThere', (error: Error | null) => decide(error !== null));
     });
 
     socket.on('move', (pieceId, to, callback) => {
@@ -226,10 +236,7 @@ export function createGameServer({
     socket.on('leaveRoom', (callback) => {
       // 席に戻れるかを聞いている間なら、決まってから退室する。先に退室すると、後から戻った席が残る
       if (!asking) leaveRoom(callback);
-      else if (accepts(callback)) {
-        isLeaving = true;
-        void asking.then(() => leaveRoom(callback));
-      }
+      else if (accepts(callback)) asking.push(() => leaveRoom(callback));
     });
     socket.on('disconnect', () => void leaveCurrentRoom(true));
   });
