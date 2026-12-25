@@ -128,8 +128,11 @@ export function createGameServer({
     schedule(roomId);
   };
 
+  let arrivals = 0;
   io.on('connection', (socket) => {
     const client = connections.get(socket.conn) ?? UNKNOWN_CLIENT;
+    const arrival = ++arrivals; // 何番目につながったか
+    socket.data.arrival = arrival;
     // 想定外の頻度・形の呼び出しは無視する（不正な入力でサーバーを止めない）
     const accepts = (callback: unknown): boolean => {
       const count = countUp(socket.conn);
@@ -157,12 +160,24 @@ export function createGameServer({
       callback(res);
     });
 
+    // 同じ画面の接続なら、何番目につながったか。別の画面の接続なら 0
+    const { tab } = socket.handshake.auth;
+    const ownArrival = (id: string): number => {
+      const other = io.sockets.sockets.get(id);
+      return typeof tab === 'string' && other?.handshake.auth.tab === tab ? other.data.arrival : 0;
+    };
+
+    // 席に着く。画面は前の接続を使うのをやめてから次をつなぐので、同じ画面の接続どうしは、後の方が、今使っている接続。
+    // 前の接続への操作が遅れて届いても、後の接続からは席を取らない
+    const sit = (roomId: string, token: string | null, mayReplace: (holder: string) => boolean = () => true) =>
+      rooms.join(socket.id, roomId, token, client, holder => mayReplace(holder) && ownArrival(holder) <= arrival);
+
     const join = (
       roomId: string, token: string | null, callback: (res: RoomResponse) => void, mayReplace?: (holder: string) => boolean
     ) => {
       if (!accepts(callback) || !(rooms.holdsSeat(roomId, token) || acceptsEntry())) return;
       if (!socket.rooms.has(roomId)) leaveCurrentRoom(false);
-      const { res, change, replaced } = rooms.join(socket.id, roomId, token, client, mayReplace);
+      const { res, change, replaced } = sit(roomId, token, mayReplace);
       if (res.success) void socket.join(res.roomId);
       callback(res);
       if (replaced) io.in(replaced).disconnectSockets(true);
@@ -170,12 +185,10 @@ export function createGameServer({
     };
     socket.on('joinRoom', (roomId, token, callback) => join(roomId, token, callback));
 
-    const { tab } = socket.handshake.auth;
     let asking: (() => void)[] | null = null; // 席に戻れるかを聞いている間に届いた退室
     socket.on('returnToSeat', (roomId, token, callback) => {
       const holder = io.sockets.sockets.get(rooms.holderOf(roomId, token) ?? '');
-      const isSameTab = typeof tab === 'string' && holder?.handshake.auth.tab === tab;
-      if (!holder || isSameTab) return join(roomId, token, callback);
+      if (!holder || ownArrival(holder.id)) return join(roomId, token, callback);
       if (!accepts(callback)) return;
       const leaves = (asking ??= []);
       const decide = (isGone: boolean) => {
@@ -192,7 +205,7 @@ export function createGameServer({
         // 自分の席がもう無ければ、空いた友達の席には座らせない。いない人との対局が始まってしまう
         leaveCurrentRoom(false);
         const seat = rooms.holdsSeat(roomId, token) ? token : WATCH_ONLY;
-        const { res, replaced } = rooms.join(socket.id, roomId, seat, client, mayReplace);
+        const { res, replaced } = sit(roomId, seat, mayReplace);
         callback(res);
         leaves.forEach(leave => leave());
         if (replaced) io.in(replaced).disconnectSockets(true);

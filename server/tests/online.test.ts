@@ -54,6 +54,7 @@ const join = async (c: Client, id: string, token: string | null = null) =>
 // 「まだいるか」と聞かれたら、本物の画面と同じく返事をする。ふだんは返事をしないので、聞かれないはずの場面で聞かれると、待たされて気づく
 const answering = (c: Client) => c.on('areYouThere', reply => reply());
 const comeBack = async (c: Client, room: Entered) => (await c.emitWithAck('returnToSeat', room.roomId, room.token!)) as Entered;
+const reopen = (c: Client, room: Entered) => join(c, room.roomId, room.token);
 // 席に残っている画面に「まだいるか」が届くまで待つ。この後、サーバーは返事を待っている
 const asked = (c: Client) => within(new Promise<void>(resolve => c.once('areYouThere', () => resolve())));
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -414,6 +415,19 @@ test('別の画面の返事を待つ間に、その画面が切れれば、待�
   }
 });
 
+// 途中で止まっていた操作は、電波が戻ると、つなぎ直した後で届くことがある
+test('同じ画面の前の接続への操作が遅れて届いても、今の接続の席は取られず、退室にもならない', async () => {
+  const { connect, startGame } = await serve();
+  for (const enter of [comeBack, reopen]) {
+    const { room } = await startGame();
+    const [before, now] = [await connect({}, { tab: 'a' }), await connect({}, { tab: 'a' })];
+    await reopen(now, room); // この後は、まだいるかと聞かれても、返事をしない
+    assert.deepEqual(await enter(before, room), { success: false, error: 'SEAT_TAKEN' });
+    assert.deepEqual(await before.emitWithAck('leaveRoom'), { success: false });
+    assert.deepEqual(await now.emitWithAck('move', ...OPENING), { success: true });
+  }
+});
+
 // 前の退室が後から効くと、席に戻って指していた人が、また切れただけで負けになる
 test('別の画面の返事を待つ間の退室は、その後に席に戻った画面には効かない。その画面が切れても、席は残る', async () => {
   const { connect, startGame } = await serve({ askMs: 500 });
@@ -434,7 +448,6 @@ test('別の画面の返事を待つ間の退室は、その後に席に戻っ�
     assert.deepEqual([color, gameState?.winner], ['black', isPlaying ? null : undefined]);
   };
   // 退室した画面は、閉じたか、開いたまま。戻るのは、本人が開き直した画面か、席にいた画面のつなぎ直し
-  const reopen = (c: Client, room: Entered) => join(c, room.roomId, room.token);
   await Promise.all([closePage, stayOpen].flatMap(close => [reopen, comeBack].flatMap(enter =>
     [true, false].map(isPlaying => scene(close, enter, isPlaying)))));
 });

@@ -34,7 +34,8 @@ export type OnlineErrorCode =
 export interface ClientToServerEvents {
   createRoom: (gameMode: GameMode, callback: (res: RoomResponse) => void) => void;
   // token: 席の合言葉。初めて入るときは、端末が作った合言葉（16進32桁）を渡すと、その合言葉の席になる。
-  // null ならサーバーが作る
+  // null ならサーバーが作る。
+  // 席にいる接続からは取る。ただし、同じ画面が後からつないだ接続からは取らずに SEAT_TAKEN を返す（この操作は、届くのが遅れた前の接続のもの）
   joinRoom: (roomId: string, token: string | null, callback: (res: RoomResponse) => void) => void;
   // 自動のつなぎ直しで席に戻る。joinRoom と違い、同じ席にほかの画面がいれば（areYouThere に返事をすれば）、取らずに SEAT_TAKEN を返す。
   // 前の接続が残っているだけなら戻れるよう、どの画面かは、つなぐときの auth.tab で見分ける

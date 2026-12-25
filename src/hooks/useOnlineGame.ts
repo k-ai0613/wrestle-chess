@@ -95,7 +95,8 @@ export async function joinWithSavedSeat(roomId: string, onReply: OnReply): Promi
     await joinRoom(roomId, token, res => {
       if (!res.success) {
         if (res.error === 'INVALID_REQUEST') keepSeatOnly();
-        else forgetSeat(roomId);
+        // SEAT_TAKEN は、やめた入室が遅れて届いた返事。席には、この画面が後からつないだ接続がいる
+        else if (res.error !== 'SEAT_TAKEN') forgetSeat(roomId);
       }
       onReply(res);
     });

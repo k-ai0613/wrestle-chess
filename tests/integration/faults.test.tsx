@@ -9,7 +9,7 @@ import { saveSeat } from '../../src/utils/seatStorage'
 import { button, hasButton, lookAt, openApp, press, tap, user } from '../support/app'
 import {
   Player, advance, advanceSlowly, appSocket, connectTo, createRoom, cut, eventually, replaceNextReply, roomCount, roomId, seatRecords,
-  sees, silence, silenceNextConnection, startAsBlack, startAsWaiting, startAsWhite, startServer, stopClock,
+  sees, silence, silenceNextConnection, stallNextConnection, startAsBlack, startAsWaiting, startAsWhite, startServer, stopClock,
 } from '../support/online'
 
 vi.mock('socket.io-client', async original => (await import('../support/online')).tap(await original()))
@@ -808,6 +808,25 @@ describe('退室が届いたか分からない', () => {
     await advance(3_000)
     expect(hasButton('ローカル対戦')).toBe(true)
     expect(hasButton('対戦に戻る')).toBe(false)
+  })
+
+  test('参加と退室が途中で止まっている間に入り直すと、それが後から届いても、対局は続き、席の記録も残る', async () => {
+    await startServer()
+    const host = new Player()
+    const { roomId: id } = await host.create()
+    openApp(`/?room=${id}`)
+    const deliver = stallNextConnection()
+    await press('ルームに参加')
+    await eventually(() => expect(appSocket().connected).toBe(true))
+    await press('戻る')
+    await advanceSlowly(3)
+    await press('対戦に戻る')
+    await sees('相手の番です')
+    deliver()
+    await advanceSlowly(1)
+    expect(host.state).toMatchObject({ winner: null })
+    expect(shows('相手の番です')).toBe(true)
+    expect(seatRecords()).toHaveLength(1)
   })
 
   test('決着後に抜けて返事が無いと、2秒後に「対戦に戻る」を出す。退室が届いていなければ、同じ席に戻れる', async () => {

@@ -223,6 +223,19 @@ export const silenceNextConnection = (): (() => void) => {
   return () => deliver()
 }
 
+// 次につながった直後から、画面から送ったものが途中で止まる。戻り値を呼ぶと、まとめて届く
+export const stallNextConnection = (): (() => void) => {
+  const socket = appSocket()
+  const sender = socket as unknown as { packet: (packet: unknown) => void }
+  const send = sender.packet.bind(socket)
+  const held: unknown[] = []
+  socket.once('connect', () => { sender.packet = packet => { held.push(packet) } })
+  return () => {
+    sender.packet = send
+    held.forEach(packet => send(packet))
+  }
+}
+
 // 次の返事の中身を差し替える（画面とサーバーの版がずれているとき）
 export function replaceNextReply(reply: unknown, socket = appSocket()): void {
   const receiver = socket as unknown as { onack: (packet: { data: unknown[] }) => void }
