@@ -1093,6 +1093,32 @@ describe('退室が届いたか分からない', () => {
     })
   })
 
+  test('席に戻る返事を待つ間にまた切れ、つなぎ直してから抜けても、別の画面がもういなければ、相手に退室が伝わり、席の記録も消える', async () => {
+    const { id, rival } = await startAsBlack()
+    const [{ token }] = seatRecords()
+    cut()
+    await sees('再接続しています...')
+    const other = new Player()
+    await other.join(id, token)
+    vi.setSystemTime(Date.now() + 1_000)
+    saveSeat(id, token)
+    silence({ both: true, socket: other.socket })
+    const reconnects = async () => {
+      let isBack = false
+      appSocket().once('connect', () => { isBack = true })
+      while (!isBack) await advance(200)
+    }
+    await reconnects()
+    silence({ both: true }) // サーバーからは、この画面の接続が2つとも、席に戻る返事を待っているように見える
+    cut()
+    await reconnects()
+    await press('メニュー')
+    await answer('抜ける')
+    await advanceSlowly(4)
+    await eventually(() => expect(rival.state).toMatchObject({ winner: 'white', endReason: 'left' }))
+    expect(seatRecords()).toEqual([])
+  })
+
   test('切れている間に部屋が無くなり、つなぎ直した直後の、返事が届く前に抜けても、もう使えない席の記録は残らない', async () => {
     await startServer({ seatGraceMs: 300 })
     await createRoom()

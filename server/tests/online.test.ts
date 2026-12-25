@@ -415,6 +415,29 @@ test('別の画面の返事を待つ間に、その画面が切れれば、待�
   }
 });
 
+// 戻ろうとした画面の電波もまた切れると、サーバーには、その画面の前の接続と今の接続が、両方とも答えを待っているように見える
+test('別の画面の返事を待つ間につなぎ直したら、前の接続ではなく、今の接続が席に戻る。退室も扱われる', async () => {
+  const { connect, startGame } = await serve(); // 答えが出るのは3秒後。混んだPCでも、それまでに両方が聞ける
+  const scene = async (isNoticed: boolean, isLeaving: boolean) => {
+    const { black, white, room } = await startGame();
+    const [before, now] = [await connect({}, { tab: 'a' }), await connect({}, { tab: 'a' })];
+    const replies: Promise<RoomResponse>[] = [];
+    for (const c of [before, now]) {
+      const isAsked = asked(black);
+      replies.push(c.timeout(10_000).emitWithAck('returnToSeat', room.roomId, room.token!));
+      assert.notEqual(await isAsked, LATE);
+    }
+    replies[0].catch(() => {}); // 前の接続は、返事が届く前に切られることがある
+    const end = new Promise<GameState>(resolve => white.once('gameState', resolve));
+    const left = isLeaving ? now.timeout(10_000).emitWithAck('leaveRoom') : null;
+    if (isNoticed) black.disconnect(); // 席に残っていた接続が切れたと、答えが出る前にサーバーが気づいても同じ
+    assert.equal(((await replies[1]) as Entered).color, 'black');
+    if (left) assert.deepEqual([await left, (await end).endReason], [{ success: true }, 'left']);
+    else assert.deepEqual(await now.emitWithAck('move', ...OPENING), { success: true });
+  };
+  await Promise.all([true, false].flatMap(isNoticed => [true, false].map(isLeaving => scene(isNoticed, isLeaving))));
+});
+
 // 途中で止まっていた操作は、電波が戻ると、つなぎ直した後で届くことがある
 test('同じ画面の前の接続への操作が遅れて届いても、今の接続の席は取られず、退室にもならない', async () => {
   const { connect, startGame } = await serve();

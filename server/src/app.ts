@@ -195,7 +195,8 @@ export function createGameServer({
         holder.off('disconnect', onGone);
         if (asking !== leaves) return;
         asking = null;
-        const mayReplace = (id: string) => isGone && id === holder.id;
+        // 聞いている間に、この画面の前の接続が先に席に着いていることがある。その接続からは、席を取ってよい
+        const mayReplace = (id: string) => (isGone && id === holder.id) || ownArrival(id) > 0;
         if (leaves.length === 0) {
           if (socket.connected) join(roomId, token, callback, mayReplace);
           return;
