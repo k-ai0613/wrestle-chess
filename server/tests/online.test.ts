@@ -487,8 +487,8 @@ test('別の画面の返事を待つ間の退室は、その後に席に戻っ�
     const { color, gameState } = await join(await connect(), roomId, token);
     assert.deepEqual([color, gameState?.winner], ['black', isPlaying ? null : undefined]);
   };
-  // 退室した画面は、閉じたか、開いたまま。戻るのは、その画面か、開き直した画面か、席にいた画面のつなぎ直し
-  const returns = [['b', reopen], ['c', reopen], ['a', comeBack]] as const;
+  // 退室した画面は、閉じたか、開いたまま。戻るのは、その画面か、開き直した画面か、席にいた画面（自分で開いたか、つなぎ直した）
+  const returns = [['b', reopen], ['c', reopen], ['a', reopen], ['a', comeBack]] as const;
   await Promise.all([closePage, stayOpen].flatMap(close => returns.flatMap(([tab, enter]) =>
     [true, false].map(isPlaying => scene(close, tab, enter, isPlaying)))));
 });
