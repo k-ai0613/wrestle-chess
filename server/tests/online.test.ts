@@ -927,17 +927,41 @@ test('操作の回数は、区切りごとに戻る', async () => {
   assert.deepEqual(await join(clients[10], 'AAAAAA'), { success: false, error: 'ROOM_NOT_FOUND' });
 });
 
+// 600回の操作が届いた後も、少し遅れて切られることは無く、次の1回で切られる
+const isCutByNext = async (client: Client) => {
+  await wait(200);
+  assert.equal(client.connected, true);
+  const reason = within(new Promise<string>(resolve => client.once('disconnect', resolve)));
+  client.emit('leaveRoom', () => {});
+  assert.equal(await reason, 'io server disconnect');
+};
+
 test('1つの回線の操作は、10秒に600回までは切らない', async () => {
   const { connect } = await serve();
   const client = await connect();
   await create(client);
   for (let i = 0; i < 598; i++) client.emit('move', ...OPENING, () => {});
-  // 部屋にいる人の退室には、操作の回数を使い切っていても返事が来る。返事が来れば、600回目まで切られていない
+  // 部屋にいる人の退室には、操作の回数を使い切っていても返事が来る。返事が来れば、600回目まで届いている
   assert.deepEqual(await client.timeout(10_000).emitWithAck('leaveRoom'), { success: true });
-  assert.equal(client.connected, true);
-  const reason = within(new Promise<string>(resolve => client.once('disconnect', resolve)));
-  client.emit('leaveRoom', () => {});
-  assert.equal(await reason, 'io server disconnect');
+  await isCutByNext(client);
+});
+
+test('部屋にいない人が退室を繰り返しても、10秒に600回までは切らない', async () => {
+  const { connect } = await serve();
+  const client = await connect();
+  for (let i = 0; i < 600; i++) client.emit('leaveRoom', () => {});
+  await connect(); // 61回目からは返事が来ない。別の回線をつなぐ間に、先に送った600回は届いている
+  await isCutByNext(client);
+});
+
+test('操作の回数の上限を超えたら、続けて届いていた次の操作から受け付けない', async () => {
+  const { connect } = await serve();
+  const client = await connect();
+  const room = await create(client);
+  for (let i = 0; i < 600; i++) client.emit('move', ...OPENING, () => {}); // 部屋の作成と合わせて601回
+  // 切るのが少しでも遅れると、部屋にいる人の退室には返事が来て、席も空く
+  await assert.rejects(client.timeout(10_000).emitWithAck('leaveRoom'), /disconnected/);
+  assert.equal((await reopen(await connect(), room)).color, 'black');
 });
 
 test('別の画面の返事を待つ間に送った退室も、操作の回数に数える', async () => {

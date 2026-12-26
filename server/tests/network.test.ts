@@ -102,8 +102,15 @@ test('操作を送り続けると、回線ごと切れる', async () => {
       else if (String(data).startsWith('40')) resolve();
     });
   }));
+  // 切断の知らせ（41）の後に、同じ回線で入り直そうとしても（40）、もう返事は来ない
+  const got: string[] = [];
+  raw.addEventListener('message', ({ data }) => {
+    got.push(String(data));
+    if (data === '41') raw.send('40');
+  });
   for (let i = 0; i < 601; i++) raw.send('42["leaveRoom"]');
   await within(closed, 10_000);
+  assert.deepEqual(got, ['41']);
 });
 
 test('部屋にいるまま別の部屋に入ると、前の部屋からは退室したことになる', async () => {

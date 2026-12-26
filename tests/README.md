@@ -60,7 +60,7 @@ E2E は 4317 と 4318 のポートを使います。同じPCで2つ同時に流�
 | オンラインの対局・決着・再戦 | 結 match、E online | 結 faults（返事が来ない・読めない）、E network | 結 match（残り1分・最初の手は10分・150手で引き分け）、単 rooms（引き分けの後）、サ online、サ network（時計が戻る） | サ server（手番・観戦の人）、サ network（ほかの部屋の人には届かない）、E online | 単 components（TurnTimer）、E layout | プ rooms、サ online |
 | 切断・復帰・席の記録 | 結 match、E online（再読み込み） | 結 faults（無言で切れる）、単 rooms、サ online・プ returnToSeat（前の退室は、後から席に戻った画面に効かない）、結 match・faults、E network（同じブラウザの2つの画面・抜けてすぐに閉じる）、結 match（端末に書き込めない） | サ client（3件まで）、プ seatStorage（12時間）、単 App（6件まで出る） | サ server・online（合言葉が無ければ座れない） | 結 match・faults | プ rooms、サ client |
 | 観戦 | 結 match、E online | 結 match（いっぱい・部屋が閉じる） | サ online（人数の上限） | サ server、E online（操作できない） | 結 match | サ online |
-| サーバーの起動・上限・接続元 | サ client（起動の設定）、サ network（稼働確認）、単・プ clientAddress | サ server・network（壊れた入力）、サ client（公開先に無い部品を読む）、単 rooms | サ online・network（接続の数・部屋の数・IPv6 の人）、結 faults（回数の区切り） | サ client・online・network（許可したサイトだけ） | 結 lobby（断った理由） | サ online |
+| サーバーの起動・上限・接続元 | サ client（起動の設定）、サ network（稼働確認）、単・プ clientAddress | サ server・network（壊れた入力）、サ client（公開先に無い部品を読む）、単 rooms | サ online・network（接続の数・操作の回数・部屋の数・IPv6 の人）、結 faults（回数の区切り） | サ client・online・network（許可したサイトだけ） | 結 lobby（断った理由） | サ online |
 | 届いたデータの検証 | 単・プ validation | 単・プ validation、結 faults | 単 validation | ―（人を区別しない） | 結 faults（壊れた盤面を映さない） | 単 validation |
 | メニュー・案内・言語・リンク | 単 App・components・socket（対戦サーバーの有無）、E pages | 単 entryLink、E pages（知らないページ）、単 App、E cpu（続けて押す） | 単 i18n（言語の決め方） | ―（誰でも見られる） | 単 i18n・App（英語）・components（お問い合わせの宛先）、E layout・pages（先頭から見える） | E pages（戻った後の再読み込み） |
 | 広告とアプリ版 | 単 components（AdBanner）・viteConfig・App（戻るボタン） | 単 components（広告の失敗）・viteConfig（置き換えられない） | ―（数や長さの決まりが無い） | ―（人を区別しない） | E layout（端末の余白）、実機で見る（`MOBILE.md`） | 単 viteConfig |
